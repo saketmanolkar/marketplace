@@ -1,7 +1,11 @@
-from django.contrib import admin
+from django.contrib import admin, messages
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Count, Q
+from django.shortcuts import redirect
 
-from .models import Category, Product, ProductUnit
+from .forms import ProductAdminForm
+from .models import Category, ListingType, Product, ProductUnit
+from .services import save_product_with_stock
 
 
 @admin.register(Category)
@@ -22,25 +26,75 @@ class CategoryAdmin(admin.ModelAdmin):
 
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):
+    form = ProductAdminForm
     list_display = (
         "name",
         "id",
         "category",
         "listing_type",
         "price",
+        "total_units",
+        "sold_units",
         "stock",
         "updated_at",
     )
     list_filter = ("category", "listing_type")
     search_fields = ("name",)
     list_select_related = ("category",)
-    readonly_fields = ("available_units", "created_at", "updated_at")
+    readonly_fields = ("total_units", "sold_units", "stock", "created_at", "updated_at")
+
+    def has_add_permission(self, request):
+        # Creating a product always creates at least one physical unit.
+        return super().has_add_permission(request) and request.user.has_perm(
+            "catalogue.add_productunit"
+        )
+
+    def get_fieldsets(self, request, obj=None):
+        inventory = ["initial_quantity"]
+        if obj is not None:
+            inventory = ["total_units", "sold_units", "stock"]
+            if (
+                obj.listing_type == ListingType.FIXED_PRICE
+                and self.has_change_permission(request, obj)
+                and request.user.has_perm("catalogue.add_productunit")
+            ):
+                inventory.append("add_stock")
+        return (
+            ("Product information", {"fields": ("category", "name", "description", "specifications")}),
+            ("Pricing and listing information", {"fields": ("price", "listing_type")}),
+            ("Product image", {"fields": ("image",)}),
+            ("Inventory management", {"fields": inventory}),
+            ("Timestamps", {"fields": ("created_at", "updated_at")}),
+        )
+
+    def save_model(self, request, obj, form, change):
+        if form.units_to_create and not request.user.has_perm("catalogue.add_productunit"):
+            raise PermissionDenied
+        save_product_with_stock(obj, form.units_to_create)
+
+    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+        try:
+            return super().changeform_view(request, object_id, form_url, extra_context)
+        except ValidationError as error:
+            # A concurrent stock update may invalidate a conversion after form validation.
+            self.message_user(request, " ".join(error.messages), messages.ERROR)
+            return redirect(request.path)
 
     def get_queryset(self, request):
-        # Count unsold units for all displayed listings in one query.
+        # Calculate all three counts in one query, regardless of the number of listings.
         return super().get_queryset(request).annotate(
-            unsold_count=Count("units", filter=Q(units__sold=False))
+            unit_count=Count("units"),
+            sold_count=Count("units", filter=Q(units__sold=True)),
+            unsold_count=Count("units", filter=Q(units__sold=False)),
         )
+
+    @admin.display(description="Total units", ordering="unit_count")
+    def total_units(self, obj):
+        return obj.unit_count
+
+    @admin.display(description="Sold units", ordering="sold_count")
+    def sold_units(self, obj):
+        return obj.sold_count
 
     @admin.display(description="Available units", ordering="unsold_count")
     def stock(self, obj):
@@ -49,18 +103,20 @@ class ProductAdmin(admin.ModelAdmin):
 
 @admin.register(ProductUnit)
 class ProductUnitAdmin(admin.ModelAdmin):
-    list_display = ("id", "product", "listing_id", "sold")
+    list_display = ("id", "listing", "sold")
+    fields = ("listing", "sold")
+    readonly_fields = ("listing",)
     list_filter = ("sold", "product__category")
     search_fields = ("product__name",)
     list_select_related = ("product",)
 
-    @admin.display(description="Product ID", ordering="product_id")
-    def listing_id(self, obj):
-        return obj.product_id
+    @admin.display(description="Product", ordering="product__name")
+    def listing(self, obj):
+        return f"{obj.product.name} (#{obj.product_id})"
 
-    def formfield_for_foreignkey(self, db_field, request, **kwargs):
-        field = super().formfield_for_foreignkey(db_field, request, **kwargs)
-        if db_field.name == "product":
-            # Identical instrument names can belong to different listings.
-            field.label_from_instance = lambda p: f"{p.name} (#{p.pk})"
-        return field
+    # Stock enters through the product form. Units stay attached to that listing.
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

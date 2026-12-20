@@ -1,6 +1,7 @@
 from base64 import b64decode
 from tempfile import TemporaryDirectory
 
+from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -8,6 +9,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from .models import Category, CategoryName, ListingType, Product, ProductUnit
+from .services import stock_limit
 
 
 class CatalogueAdminTests(TestCase):
@@ -24,6 +26,34 @@ class CatalogueAdminTests(TestCase):
 
     def setUp(self):
         self.client.force_login(self.manager)
+        media = TemporaryDirectory()
+        self.addCleanup(media.cleanup)
+        self.enterContext(self.settings(MEDIA_ROOT=media.name))
+        self.products_url = reverse("admin:catalogue_product_changelist")
+        self.add_url = reverse("admin:catalogue_product_add")
+
+    def submit(self, product=None, **changes):
+        # Exercise a real image upload on creation. Edits keep the same image.
+        data = {
+            "name": product.name if product else "Yamaha F310",
+            "category": self.category.pk,
+            "description": "Six strings",
+            "specifications": '{"strings": 6}',
+            "price": str(product.price) if product else "8500.00",
+            "listing_type": product.listing_type if product else ListingType.FIXED_PRICE,
+        }
+        if "_continue" not in changes:
+            data["_save"] = "Save"
+        if product:
+            url = reverse("admin:catalogue_product_change", args=[product.pk])
+        else:
+            url = self.add_url
+            data["image"] = SimpleUploadedFile(
+                "guitar.gif",
+                b64decode("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="),
+                content_type="image/gif",
+            )
+        return self.client.post(url, {**data, **changes})
 
     def make_product(self, name="Yamaha F310", category=None, listing_type=ListingType.FIXED_PRICE):
         return Product.objects.create(
@@ -74,72 +104,150 @@ class CatalogueAdminTests(TestCase):
             Permission.objects.get(content_type__app_label="catalogue", codename="change_product")
         )
         product_url = reverse("admin:catalogue_product_change", args=[product.pk])
-        self.assertEqual(self.client.get(product_url).status_code, 200)
+        self.assertNotContains(self.client.get(product_url), 'name="add_stock"')
         self.assertEqual(self.client.get(reverse("admin:catalogue_productunit_add")).status_code, 403)
+        self.assertEqual(self.submit(product, add_stock=10).status_code, 200)
+        self.assertEqual(product.units.count(), 1)
+        self.assertRedirects(self.submit(product, name="Updated"), self.products_url)
+        staff.user_permissions.add(
+            Permission.objects.get(content_type__app_label="catalogue", codename="add_product")
+        )
+        self.assertEqual(self.submit(initial_quantity=3).status_code, 403)
+        staff.user_permissions.add(
+            Permission.objects.get(content_type__app_label="catalogue", codename="add_productunit")
+        )
+        self.assertRedirects(self.submit(product, add_stock=2), self.products_url)
+        self.assertEqual(product.units.count(), 3)
+        self.assertRedirects(self.submit(initial_quantity=2), self.products_url)
+        self.assertEqual(ProductUnit.objects.count(), 5)
+
+    def test_stock_fields_and_default_quantity(self):
+        form = self.client.get(self.add_url).context["adminform"].form
+        self.assertNotIn("seller", form.fields)
+        self.assertNotIn("add_stock", form.fields)
+        self.assertEqual(form["initial_quantity"].value(), 1)
+        self.assertRedirects(self.submit(), self.products_url)
+        product = Product.objects.get()
+        self.assertEqual(product.available_units, 1)
+        page = self.client.get(reverse("admin:catalogue_product_change", args=[product.pk]))
+        form = page.context["adminform"].form
+        self.assertEqual(form["add_stock"].value(), 0)
+        for label in ("Total units", "Sold units", "Available units"):
+            self.assertContains(page, label)
+        for field in ("seller", "initial_quantity", "total_units", "sold_units", "stock",
+                      "available_units", "created_at", "updated_at"):
+            self.assertNotIn(field, form.fields)
 
     def test_create_and_edit_listing_with_image(self):
-        # A one-pixel GIF exercises the real image field without leaving uploads behind.
-        image = SimpleUploadedFile(
-            "guitar.gif",
-            b64decode("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="),
-            content_type="image/gif",
-        )
-        products_url = reverse("admin:catalogue_product_changelist")
-        add_url = reverse("admin:catalogue_product_add")
-        self.assertNotIn("seller", self.client.get(add_url).context["adminform"].form.fields)
-        data = {
-            "name": "Acoustic guitar",
-            "category": self.category.pk,
-            "description": "Six strings",
-            "specifications": '{"strings": 6}',
-            "price": "8500.00",
-            "listing_type": ListingType.FIXED_PRICE,
-            "_save": "Save",
-        }
-        with TemporaryDirectory() as media, self.settings(MEDIA_ROOT=media):
-            response = self.client.post(add_url, {**data, "image": image})
-            self.assertRedirects(response, products_url)
-            product = Product.objects.get()
-            self.assertEqual(product.category, self.category)
-            self.assertEqual(product.specifications, {"strings": 6})
-            self.assertEqual(product.image.url, "/media/products/guitar.gif")
-            self.assertTrue(product.image.storage.exists(product.image.name))
-            change_url = reverse("admin:catalogue_product_change", args=[product.pk])
-            form = self.client.get(change_url).context["adminform"].form
-            for field in ("seller", "available_units", "created_at", "updated_at"):
-                self.assertNotIn(field, form.fields)
-            response = self.client.post(change_url, {**data, "name": "Yamaha F310"})
-            self.assertRedirects(response, products_url)
+        self.assertRedirects(self.submit(initial_quantity=5), self.products_url)
+        product = Product.objects.get()
+        self.assertEqual(product.category, self.category)
+        self.assertEqual(product.specifications, {"strings": 6})
+        self.assertEqual(product.image.url, "/media/products/guitar.gif")
+        self.assertTrue(product.image.storage.exists(product.image.name))
+        self.assertEqual(product.units.count(), 5)
+        self.assertFalse(product.units.filter(sold=True).exists())
+        original = list(product.units.order_by("pk").values_list("pk", flat=True))
+        for changes in ({"name": "Yamaha F310 Natural"}, {"price": "9000.00"},
+                        {"add_stock": 0}, {"add_stock": ""}, {}):
+            self.assertRedirects(self.submit(product, **changes), self.products_url)
             product.refresh_from_db()
-            self.assertEqual(product.name, "Yamaha F310")
+            self.assertEqual(list(product.units.order_by("pk").values_list("pk", flat=True)), original)
             self.assertEqual(product.image.name, "products/guitar.gif")
+            if "price" in changes:
+                self.assertEqual(product.price, 9000)
+        self.assertEqual(product.name, "Yamaha F310 Natural")
 
-    def test_unit_dropdown_distinguishes_products_with_identical_names(self):
-        products = [self.make_product(), self.make_product()]
-        page = self.client.get(reverse("admin:catalogue_productunit_add"))
-        for product in products:
-            self.assertContains(page, f"Yamaha F310 (#{product.pk})")
+    def test_invalid_initial_quantity_or_details_create_nothing(self):
+        for value in ("", 0, -1, "2.5", "2.0", "invalid", stock_limit() + 1):
+            with self.subTest(value=value):
+                page = self.submit(initial_quantity=value)
+                self.assertIn("initial_quantity", page.context["adminform"].form.errors)
+        for changes in ({"price": 0}, {"add_stock": 3}, {"specifications": "invalid"}):
+            self.assertEqual(self.submit(initial_quantity=5, **changes).status_code, 200)
+        self.assertFalse(Product.objects.exists())
+        self.assertFalse(ProductUnit.objects.exists())
 
-    def test_manage_units_and_display_available_inventory(self):
+    def test_invalid_stock_or_forged_initial_quantity_cannot_change_product(self):
         product = self.make_product()
-        add_url = reverse("admin:catalogue_productunit_add")
-        units_url = reverse("admin:catalogue_productunit_changelist")
+        for value in (-1, "1.5", "3.0", "invalid", stock_limit() + 1):
+            with self.subTest(value=value):
+                page = self.submit(product, name="Invalid", add_stock=value)
+                self.assertIn("add_stock", page.context["adminform"].form.errors)
+        self.assertEqual(self.submit(product, name="Invalid", initial_quantity=5).status_code, 200)
+        product.refresh_from_db()
+        self.assertEqual(product.name, "Yamaha F310")
+        self.assertEqual(product.units.count(), 0)
+
+    def test_units_are_read_only_except_for_sold_status(self):
+        first = self.make_product()
+        second = self.make_product()
+        unit = ProductUnit.objects.create(product=first)
+        ProductUnit.objects.create(product=second)
+        page = self.client.get(reverse("admin:catalogue_productunit_changelist"))
+        for product in (first, second):
+            self.assertContains(page, f"Yamaha F310 (#{product.pk})")
+        add = reverse("admin:catalogue_productunit_add")
+        delete = reverse("admin:catalogue_productunit_delete", args=[unit.pk])
+        edit = reverse("admin:catalogue_productunit_change", args=[unit.pk])
+        self.assertEqual(self.client.post(add, {"product": first.pk}).status_code, 403)
+        self.assertEqual(self.client.post(delete, {"post": "yes"}).status_code, 403)
+        self.assertNotIn("product", self.client.get(edit).context["adminform"].form.fields)
+        self.client.post(edit, {"product": second.pk, "sold": "on", "_save": "Save"})
+        unit.refresh_from_db()
+        self.assertEqual(unit.product, first)
+        self.assertTrue(unit.sold)
+        self.assertEqual(ProductUnit.objects.count(), 2)
+
+    def test_restock_preserves_sold_units_and_resets_after_redirect(self):
+        self.assertRedirects(self.submit(initial_quantity=5), self.products_url)
+        product = Product.objects.get()
+        self.assertEqual(product.available_units, 5)
+        original = list(product.units.order_by("pk").values_list("pk", flat=True))
+        for pk in original[:2]:
+            url = reverse("admin:catalogue_productunit_change", args=[pk])
+            response = self.client.post(url, {"sold": "on", "_save": "Save"})
+            self.assertRedirects(response, reverse("admin:catalogue_productunit_changelist"))
+        self.assertEqual(product.available_units, 3)
+        response = self.submit(product, add_stock=10, _continue="Save and continue editing")
+        edit = reverse("admin:catalogue_product_change", args=[product.pk])
+        self.assertRedirects(response, edit)
         for _ in range(2):
-            response = self.client.post(add_url, {"product": product.pk, "_save": "Save"})
-            self.assertRedirects(response, units_url)
+            form = self.client.get(edit).context["adminform"].form
+            self.assertEqual(form["add_stock"].value(), 0)
+        self.assertEqual(product.units.count(), 15)
+        self.assertEqual(product.units.filter(pk__in=original).count(), 5)
+        self.assertCountEqual(product.units.filter(sold=True).values_list("pk", flat=True), original[:2])
+        self.assertEqual(product.available_units, 13)
+        page = self.client.get(self.products_url)
+        for field, count in (("total_units", 15), ("sold_units", 2), ("stock", 13)):
+            self.assertContains(page, f'<td class="field-{field}">{count}</td>', html=True)
+
+    def test_restock_makes_sold_out_product_available(self):
+        product = self.make_product()
+        unit = ProductUnit.objects.create(product=product)
+        self.assertTrue(product.is_available)
+        unit.sold = True
+        unit.save()
+        self.assertFalse(product.is_available)
+        self.assertFalse(Product.objects.available().exists())
+        self.assertRedirects(self.submit(product, add_stock=2), self.products_url)
         self.assertEqual(product.available_units, 2)
         self.assertTrue(product.is_available)
         self.assertEqual(list(Product.objects.available()), [product])
 
-        unit = product.units.first()
-        response = self.client.post(
-            reverse("admin:catalogue_productunit_change", args=[unit.pk]),
-            {"product": product.pk, "sold": "on", "_save": "Save"},
-        )
-        self.assertRedirects(response, units_url)
-        self.assertEqual(product.available_units, 1)
-        response = self.client.get(reverse("admin:catalogue_product_changelist"))
-        self.assertContains(response, '<td class="field-stock">1</td>', html=True)
+    def test_inventory_counts_for_multiple_products_use_one_query(self):
+        first = self.make_product()
+        self.make_product()
+        ProductUnit.objects.create(product=first, sold=True)
+        ProductUnit.objects.create(product=first)
+        model_admin = admin.site.get_model_admin(Product)
+        with self.assertNumQueries(1):
+            products = model_admin.get_queryset(None).order_by("pk")
+            self.assertEqual([
+                (model_admin.total_units(p), model_admin.sold_units(p), model_admin.stock(p))
+                for p in products
+            ], [(2, 1, 1), (0, 0, 0)])
 
     def test_search_products_and_units_by_product_name(self):
         product = self.make_product()
@@ -168,14 +276,46 @@ class CatalogueAdminTests(TestCase):
                 response = self.client.get(url, filters)
                 self.assertEqual(list(response.context["cl"].result_list), [expected])
 
-    def test_admin_rejects_second_auction_unit(self):
+    def test_auction_creation_edits_and_forged_stock(self):
         for kind in (ListingType.AUCTION, ListingType.AUCTION_BUY_NOW):
             with self.subTest(kind=kind):
-                product = self.make_product(listing_type=kind)
-                ProductUnit.objects.create(product=product)
-                response = self.client.post(
-                    reverse("admin:catalogue_productunit_add"),
-                    {"product": product.pk, "_save": "Save"},
-                )
-                self.assertContains(response, "An auction can have at most one unit.")
-                self.assertEqual(product.units.count(), 1)
+                invalid = self.submit(listing_type=kind, initial_quantity=2)
+                self.assertIn("initial_quantity", invalid.context["adminform"].form.errors)
+                self.assertFalse(Product.objects.filter(listing_type=kind).exists())
+                self.assertRedirects(self.submit(listing_type=kind), self.products_url)
+                product = Product.objects.get(listing_type=kind)
+                unit = product.units.get()
+                self.assertFalse(unit.sold)
+                edit = reverse("admin:catalogue_product_change", args=[product.pk])
+                fields = self.client.get(edit).context["adminform"].form.fields
+                self.assertNotIn("initial_quantity", fields)
+                self.assertNotIn("add_stock", fields)
+                unit.sold = True
+                unit.save()
+                self.assertRedirects(self.submit(product, name="Edited"), self.products_url)
+                for changes in ({"add_stock": 1}, {"initial_quantity": 1},
+                                {"listing_type": ListingType.FIXED_PRICE, "add_stock": 1}):
+                    self.assertEqual(self.submit(product, **changes).status_code, 200)
+                product.refresh_from_db()
+                self.assertEqual(product.listing_type, kind)
+                self.assertEqual(product.units.get().pk, unit.pk)
+                self.assertEqual(product.available_units, 0)
+
+    def test_changing_listing_type_cannot_bypass_stock_rules(self):
+        product = self.make_product()
+        empty = self.submit(product, listing_type=ListingType.AUCTION)
+        self.assertContains(empty, "Add one unit and save before switching to an auction.")
+        self.assertFalse(product.units.exists())
+        unit = ProductUnit.objects.create(product=product, sold=True)
+        for kind in (ListingType.AUCTION, ListingType.AUCTION_BUY_NOW):
+            response = self.submit(product, listing_type=kind, add_stock=1)
+            self.assertIn("add_stock", response.context["adminform"].form.errors)
+        self.assertRedirects(self.submit(product, listing_type=ListingType.AUCTION), self.products_url)
+        product.refresh_from_db()
+        self.assertEqual(product.units.get().pk, unit.pk)
+        self.assertRedirects(self.submit(product, listing_type=ListingType.FIXED_PRICE), self.products_url)
+        product.refresh_from_db()
+        self.assertRedirects(self.submit(product, add_stock=1), self.products_url)
+        page = self.submit(product, listing_type=ListingType.AUCTION)
+        self.assertContains(page, "An auction can have at most one unit.")
+        self.assertEqual(product.units.count(), 2)
