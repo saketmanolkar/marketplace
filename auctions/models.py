@@ -88,6 +88,7 @@ class Auction(models.Model):
     def clean(self):
         super().clean()
         errors = {}
+        scheduling = self._state.adding
         if self._state.adding:
             if self.current_price is None:
                 self.current_price = self.starting_price
@@ -99,6 +100,11 @@ class Auction(models.Model):
                 errors["status"] = "New auctions must be scheduled."
         else:
             previous = Auction.objects.get(pk=self.pk)
+            scheduling = (
+                self.start_time != previous.start_time
+                or self.end_time != previous.end_time
+                or (self.status == AuctionStatus.SCHEDULED and previous.status != self.status)
+            )
             if self.product_unit_id != previous.product_unit_id:
                 errors["product_unit"] = "An auction cannot be moved to another unit."
             if not previous.configurable and any(
@@ -116,6 +122,9 @@ class Auction(models.Model):
                 errors[field] = "Use a timezone-aware date and time."
         times = (self.start_time, self.end_time)
         if all(isinstance(t, datetime) and timezone.is_aware(t) for t in times):
+            # Existing rounds must still be able to advance after their start time.
+            if scheduling and self.start_time <= timezone.now():
+                errors["start_time"] = "Choose a start time in the future (UTC)."
             if self.end_time <= self.start_time:
                 errors["end_time"] = "End time must be after start time."
 

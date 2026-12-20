@@ -10,6 +10,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // Preserve server-side locks on auctions that have already started.
     const editable = terms ? terms.querySelectorAll("input:not(:disabled)") : [];
+    const priceLocked = price && price.disabled;
     function updateInventory() {
         const auction = type.value !== "FIXED_PRICE";
         if (terms) {
@@ -22,8 +23,8 @@ document.addEventListener("DOMContentLoaded", () => {
         if (price) {
             const hide = type.value === "AUCTION";
             price.closest(".form-row").hidden = hide;
-            price.disabled = hide;
-            price.required = !hide;
+            price.disabled = priceLocked || hide;
+            price.required = !price.disabled;
             label.textContent = type.value === "AUCTION_BUY_NOW" ? "Buy Now price:" : "Price:";
         }
         if (initial) {

@@ -6,7 +6,7 @@ from django.shortcuts import redirect
 from auctions.models import CONFIG_FIELDS
 
 from .forms import ProductAdminForm
-from .models import Category, ListingType, Product, ProductUnit
+from .models import AUCTION_TYPES, Category, ListingType, Product, ProductUnit
 from .services import save_product_with_stock
 
 
@@ -51,6 +51,13 @@ class ProductAdmin(admin.ModelAdmin):
             "catalogue.add_productunit"
         )
 
+    def can_configure_auction(self, request, obj):
+        if obj is not None and not self.has_change_permission(request, obj):
+            return False
+        if obj is not None and obj.listing_type in AUCTION_TYPES and obj.ongoing_auction():
+            return request.user.has_perm("auctions.change_auction")
+        return request.user.has_perm("auctions.add_auction")
+
     def get_fieldsets(self, request, obj=None):
         inventory = ["initial_quantity"]
         if obj is not None:
@@ -63,7 +70,7 @@ class ProductAdmin(admin.ModelAdmin):
                 inventory.append("add_stock")
         # View-only staff inspect auction records through the separate Auction admin.
         terms = []
-        if obj is None or self.has_change_permission(request, obj):
+        if self.can_configure_auction(request, obj):
             terms.append(("Auction configuration", {
                 "fields": CONFIG_FIELDS,
                 "classes": ("auction-terms",),

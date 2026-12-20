@@ -83,6 +83,36 @@ class AuctionTests(TestCase):
                 terms(product_unit=self.unit, **changes).save()
         self.assertFalse(Auction.objects.exists())
 
+    def test_only_future_starts_can_be_scheduled(self):
+        now = timezone.now()
+        with patch("auctions.models.timezone.now", return_value=now):
+            for start, end in (
+                (now - timedelta(days=2), now - timedelta(days=1)),
+                (now - timedelta(minutes=1), now + timedelta(hours=1)),
+                (now, now + timedelta(hours=1)),
+            ):
+                with self.subTest(start=start), self.assertRaises(ValidationError) as error:
+                    terms(product_unit=self.unit, start_time=start, end_time=end).save()
+                self.assertIn("start_time", error.exception.message_dict)
+        self.assertFalse(Auction.objects.exists())
+
+    def test_rescheduling_cannot_backdate_or_block_normal_status_changes(self):
+        auction = terms(product_unit=self.unit)
+        auction.save()
+        original = auction.start_time
+        auction.start_time = timezone.now() - timedelta(hours=1)
+        with self.assertRaises(ValidationError) as error:
+            auction.save()
+        self.assertIn("start_time", error.exception.message_dict)
+        auction.refresh_from_db()
+        self.assertEqual(auction.start_time, original)
+        with patch("auctions.models.timezone.now", return_value=auction.end_time):
+            auction.status = AuctionStatus.UNSOLD
+            auction.save()
+            auction.status = AuctionStatus.SCHEDULED
+            with self.assertRaises(ValidationError):
+                auction.save()
+
     def test_reject_fixed_sold_and_inconsistent_inventory(self):
         fixed = listing(ListingType.FIXED_PRICE)
         fixed.save()

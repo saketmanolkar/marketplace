@@ -1,5 +1,5 @@
 from django import forms
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 
 from auctions.models import CONFIG_FIELDS, Auction
 
@@ -22,7 +22,7 @@ def auction_time():
         widget=forms.DateTimeInput(
             format="%Y-%m-%dT%H:%M:%S", attrs={"type": "datetime-local", "step": 1}
         ),
-        help_text="Enter the date and time in UTC.",
+        help_text="Enter the date and time in UTC. New schedules must start in the future.",
     )
 
 
@@ -52,6 +52,19 @@ class ProductAdminForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.auction = None
         self.existing = None
+        # Explicitly declared form fields survive Django admin's fieldset filtering.
+        self.can_configure = self._meta.fields is None or "reserve_price" in self._meta.fields
+        if not self.can_configure:
+            for field in CONFIG_FIELDS:
+                self.fields.pop(field, None)
+            if "listing_type" in self.fields:
+                if self.instance.listing_type in AUCTION_TYPES:
+                    self.fields["listing_type"].disabled = True
+                    self.fields["price"].disabled = True
+                else:
+                    self.fields["listing_type"].choices = [
+                        (ListingType.FIXED_PRICE, ListingType.FIXED_PRICE.label)
+                    ]
         if self.instance._state.adding:
             self.fields.pop("add_stock")
             # Disabled inputs are omitted by browsers. Default an omitted quantity to one.
@@ -59,7 +72,7 @@ class ProductAdminForm(forms.ModelForm):
                 self.data = self.data.copy()
                 self.data["initial_quantity"] = "1"
         else:
-            if self.instance.listing_type in AUCTION_TYPES:
+            if self.can_configure and self.instance.listing_type in AUCTION_TYPES:
                 self.existing = self.instance.ongoing_auction()
                 if self.existing:
                     for field in CONFIG_FIELDS:
@@ -122,6 +135,11 @@ class ProductAdminForm(forms.ModelForm):
     def clean(self):
         data = super().clean()
         creating = self.instance._state.adding
+        if not self.can_configure:
+            if any(field in self.data for field in CONFIG_FIELDS):
+                raise PermissionDenied
+            if self.data.get("listing_type", self.instance.listing_type) != self.instance.listing_type:
+                raise PermissionDenied
         for key in ("initial_quantity", "add_stock"):
             if key in self.data and key not in self.fields:
                 raise ValidationError("This inventory input is unavailable for this listing.")
@@ -138,5 +156,6 @@ class ProductAdminForm(forms.ModelForm):
                 self.add_error(field if quantity else "listing_type", error)
             else:
                 self.units_to_create = quantity
-        self.clean_auction(data)
+        if self.can_configure:
+            self.clean_auction(data)
         return data

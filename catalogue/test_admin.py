@@ -396,6 +396,21 @@ class CatalogueAdminTests(TestCase):
         self.assertEqual(auction.starting_price, 200)
         self.assertEqual(auction.status, AuctionStatus.ACTIVE)
 
+    def test_expired_auction_is_rejected_before_creating_stock(self):
+        yesterday = timezone.now() - timedelta(days=1)
+        expired = {
+            **self.terms,
+            "start_time": (yesterday - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S"),
+            "end_time": yesterday.strftime("%Y-%m-%dT%H:%M:%S"),
+        }
+        for kind in (ListingType.AUCTION, ListingType.AUCTION_BUY_NOW):
+            with self.subTest(kind=kind):
+                response = self.submit(listing_type=kind, **expired)
+                self.assertContains(response, "Choose a start time in the future")
+        self.assertFalse(Product.objects.exists())
+        self.assertFalse(ProductUnit.objects.exists())
+        self.assertFalse(Auction.objects.exists())
+
     def test_historical_auctions_are_visible_and_read_only(self):
         self.assertRedirects(self.submit(listing_type=ListingType.AUCTION, **self.terms), self.products_url)
         product = Product.objects.get()
@@ -445,3 +460,35 @@ class CatalogueAdminTests(TestCase):
         self.assertContains(page, "Yamaha F310")
         self.assertNotContains(page, 'name="reserve_price"')
         self.assertEqual(self.client.post(url, self.terms).status_code, 403)
+
+    def test_product_editor_cannot_read_reserve_or_change_buy_now_price(self):
+        self.assertRedirects(
+            self.submit(listing_type=ListingType.AUCTION_BUY_NOW, **self.terms), self.products_url
+        )
+        product = Product.objects.get()
+        url = reverse("admin:catalogue_product_change", args=[product.pk])
+        editor = get_user_model().objects.create_user(
+            email="editor@example.com", first_name="Kim", last_name="Lee", is_staff=True
+        )
+        editor.user_permissions.add(Permission.objects.get(codename="change_product"))
+        self.client.force_login(editor)
+        page = self.client.get(url)
+        self.assertNotContains(page, "reserve_price")
+        self.assertNotContains(page, "Auction configuration")
+        form = page.context["adminform"].form
+        self.assertNotIn("reserve_price", form.fields)
+        self.assertTrue(form.fields["price"].disabled)
+        self.assertEqual(self.submit(product, **self.terms).status_code, 403)
+        self.assertRedirects(self.submit(product, price="50", name="Updated"), self.products_url)
+        product.refresh_from_db()
+        self.assertEqual(product.price, 8500)
+        self.assertEqual(product.name, "Updated")
+        self.assertEqual(Auction.objects.get().reserve_price, 250)
+
+        editor.user_permissions.add(Permission.objects.get(codename="change_auction"))
+        self.assertContains(self.client.get(url), 'name="reserve_price"')
+        changed = {**self.terms, "reserve_price": "300"}
+        self.assertRedirects(self.submit(product, price="9000", **changed), self.products_url)
+        product.refresh_from_db()
+        self.assertEqual(product.price, 9000)
+        self.assertEqual(Auction.objects.get().reserve_price, 300)
