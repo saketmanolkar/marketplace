@@ -147,6 +147,13 @@ USE_TZ = True
 STATIC_URL = 'static/'
 
 
+# Browsers use this URL prefix to request uploaded files.
+MEDIA_URL = '/media/'
+
+# Store uploads in the project's media folder, separate from static files.
+MEDIA_ROOT = BASE_DIR / 'media'
+
+
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
