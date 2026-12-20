@@ -1,6 +1,5 @@
 from decimal import Decimal
 
-from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models
@@ -14,7 +13,7 @@ class CategoryName(models.TextChoices):
     WIND = "WIND", "Wind Instruments"
 
 
-# A later data migration will create the four categories sellers can select.
+# The data migration supplies the four categories used by the catalogue.
 class Category(models.Model):
     # Each code can appear only once. Django supplies a separate primary key.
     name = models.CharField(max_length=20, choices=CategoryName, unique=True)
@@ -59,19 +58,13 @@ class ProductQuerySet(models.QuerySet):
         return self.filter(models.Exists(unsold))
 
 
-# One listing holds the details shared by identical instruments from one seller.
+# One store listing holds the details shared by its physical instruments.
 class Product(models.Model):
-    # The seller is the account that owns this listing. Protect it while listings exist.
-    seller = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.PROTECT,
-        related_name="products",
-    )
     # Use an existing category and prevent its deletion while a listing uses it.
     category = models.ForeignKey(
         Category, on_delete=models.PROTECT, related_name="products"
     )
-    # Different listings can share a name, even when they have the same seller.
+    # The product ID distinguishes listings with the same name.
     name = models.CharField(max_length=200)
     description = models.TextField()
 
@@ -83,7 +76,7 @@ class Product(models.Model):
         decimal_places=2,
         validators=[MinValueValidator(Decimal("0.01"))],
     )
-    # Use a fixed price unless the seller selects an auction.
+    # Fixed price is the default for new listings.
     listing_type = models.CharField(
         max_length=20, choices=ListingType, default=ListingType.FIXED_PRICE
     )
@@ -123,14 +116,13 @@ class Product(models.Model):
 
     def clean(self):
         super().clean()
-        # Collect field errors so the seller can correct them together.
+        # Report all field errors together in the admin form.
         errors = {}
         if not self.name or not self.name.strip():
             errors["name"] = "Enter a product name."
         # JSON also supports lists and numbers. Specifications need key-value pairs.
         if not isinstance(self.specifications, dict):
             errors["specifications"] = "Specifications must be a JSON object."
-
 
         # Block switching a multi-unit listing to an auction. Sold units count too.
         if self.pk is not None and self.listing_type in AUCTION_TYPES:

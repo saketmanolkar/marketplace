@@ -25,7 +25,6 @@ class ProductAdmin(admin.ModelAdmin):
     list_display = (
         "name",
         "id",
-        "seller",
         "category",
         "listing_type",
         "price",
@@ -33,8 +32,8 @@ class ProductAdmin(admin.ModelAdmin):
         "updated_at",
     )
     list_filter = ("category", "listing_type")
-    search_fields = ("name", "seller__email")
-    list_select_related = ("seller", "category")
+    search_fields = ("name",)
+    list_select_related = ("category",)
     readonly_fields = ("available_units", "created_at", "updated_at")
 
     def get_queryset(self, request):
@@ -50,23 +49,18 @@ class ProductAdmin(admin.ModelAdmin):
 
 @admin.register(ProductUnit)
 class ProductUnitAdmin(admin.ModelAdmin):
-    list_display = ("id", "product", "listing_id", "seller", "sold")
+    list_display = ("id", "product", "listing_id", "sold")
     list_filter = ("sold", "product__category")
-    search_fields = ("product__name", "product__seller__email")
-    list_select_related = ("product__seller",)
+    search_fields = ("product__name",)
+    list_select_related = ("product",)
 
     @admin.display(description="Product ID", ordering="product_id")
     def listing_id(self, obj):
         return obj.product_id
 
-    @admin.display(ordering="product__seller__email")
-    def seller(self, obj):
-        return obj.product.seller
-
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         field = super().formfield_for_foreignkey(db_field, request, **kwargs)
         if db_field.name == "product":
             # Identical instrument names can belong to different listings.
-            field.queryset = field.queryset.select_related("seller")
-            field.label_from_instance = lambda p: f"{p.name} (#{p.pk}, {p.seller})"
+            field.label_from_instance = lambda p: f"{p.name} (#{p.pk})"
         return field
