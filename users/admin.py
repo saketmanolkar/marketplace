@@ -6,21 +6,16 @@ from .models import User
 
 @admin.register(User)
 class UserAdmin(BaseUserAdmin):
-    ordering = ("email",)
-    list_display = ("email", "first_name", "last_name", "role", "is_staff", "is_active")
+    list_display = (*BaseUserAdmin.list_display, "role", "is_active")
     list_filter = ("role", *BaseUserAdmin.list_filter)
-    search_fields = ("email", "first_name", "last_name")
-    fieldsets = (
-        (None, {"fields": ("email", "password")}),
-        ("Personal info", {"fields": ("first_name", "last_name", "role")}),
-        *BaseUserAdmin.fieldsets[2:],  # Permissions and important dates.
-    )
+    fieldsets = (*BaseUserAdmin.fieldsets, ("Marketplace", {"fields": ("role",)}))
     add_fieldsets = (
         (
             None,
             {
                 "classes": ("wide",),
                 "fields": (
+                    "username",
                     "email",
                     "first_name",
                     "last_name",
