@@ -53,6 +53,19 @@ ALLOWED_HOSTS = []
 #     'catalogue.apps.CatalogueConfig',
 # ]
 # Register auctions so Django loads the model, migrations and admin page.
+# INSTALLED_APPS = [
+#     'django.contrib.admin',
+#     'django.contrib.auth',
+#     'django.contrib.contenttypes',
+#     'django.contrib.sessions',
+#     'django.contrib.messages',
+#     'django.contrib.staticfiles',
+#     'users.apps.UsersConfig',
+#     # Register the catalogue so Django can find its models and run their migrations.
+#     'catalogue.apps.CatalogueConfig',
+#     'auctions.apps.AuctionsConfig',
+# ]
+# Register orders so Django discovers its models, migrations and admin pages.
 INSTALLED_APPS = [
     'django.contrib.admin',
     'django.contrib.auth',
@@ -64,6 +77,7 @@ INSTALLED_APPS = [
     # Register the catalogue so Django can find its models and run their migrations.
     'catalogue.apps.CatalogueConfig',
     'auctions.apps.AuctionsConfig',
+    'orders.apps.OrdersConfig',
 ]
 
 AUTH_USER_MODEL = 'users.User'

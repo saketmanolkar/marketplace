@@ -152,3 +152,44 @@ class Auction(models.Model):
 
     def __str__(self):
         return f"{self.product_unit} – {self.get_status_display()}"
+
+
+class Bid(models.Model):
+    id = models.BigAutoField(primary_key=True)
+    # The composite indexes below also cover lookups by each foreign key.
+    auction = models.ForeignKey(
+        Auction, on_delete=models.PROTECT, related_name="bids", db_index=False
+    )
+    bidder = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="bids", db_index=False
+    )
+    amount = models.DecimalField(
+        max_digits=12, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))]
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        default_permissions = ("view",)
+        constraints = [
+            models.CheckConstraint(condition=models.Q(amount__gt=0), name="bid_positive_amount"),
+        ]
+        indexes = [
+            # The ID breaks ties when two timestamps or amounts are equal.
+            models.Index(fields=["auction", "-created_at", "-id"], name="bid_auction_history"),
+            models.Index(fields=["auction", "-amount", "id"], name="bid_auction_highest"),
+            models.Index(fields=["bidder", "-created_at", "-id"], name="bid_bidder_history"),
+        ]
+
+    def save(self, **kwargs):
+        if not self._state.adding:
+            raise ValidationError("Recorded bids cannot be changed.")
+        self.full_clean(validate_constraints=False)
+        # Never let a supplied primary key overwrite an existing bid.
+        kwargs["force_insert"] = True
+        super().save(**kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Recorded bids cannot be deleted.")
+
+    def __str__(self):
+        return f"Bid #{self.pk} – Auction #{self.auction_id} – {self.amount}"

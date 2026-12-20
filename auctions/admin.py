@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Auction
+from .models import Auction, Bid
 
 
 @admin.register(Auction)
@@ -11,6 +11,31 @@ class AuctionAdmin(admin.ModelAdmin):
     list_filter = ("status",)
     search_fields = ("product_unit__product__name",)
     ordering = ("-start_time", "-pk")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(Bid)
+class BidAdmin(admin.ModelAdmin):
+    list_display = ("id", "auction_label", "bidder", "amount", "created_at")
+    list_select_related = ("auction__product_unit__product", "bidder")
+    list_filter = ("created_at", "auction__status")
+    search_fields = ("=auction__id", "bidder__email", "auction__product_unit__product__name")
+    ordering = ("-created_at", "-pk")
+    readonly_fields = list_display
+    fields = readonly_fields
+    actions = None
+
+    @admin.display(description="Auction", ordering="auction_id")
+    def auction_label(self, obj):
+        return f"#{obj.auction_id} – {obj.auction}"
 
     def has_add_permission(self, request):
         return False
