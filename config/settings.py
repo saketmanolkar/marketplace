@@ -49,6 +49,8 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'users.apps.UsersConfig',
+    # Register the catalogue so Django can find its models and run their migrations.
+    'catalogue.apps.CatalogueConfig',
 ]
 
 AUTH_USER_MODEL = 'users.User'

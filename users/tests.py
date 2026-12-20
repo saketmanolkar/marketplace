@@ -1,6 +1,6 @@
 from django.contrib import admin
 from django.contrib.auth import authenticate, get_user_model
-from django.core.exceptions import ValidationError
+from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.db import IntegrityError, transaction
 from django.test import RequestFactory, TestCase
 
@@ -16,16 +16,21 @@ class UserTests(TestCase):
         "last_name": "Shah",
     }
 
-    # A normal account logs in with username, stores a lowercase email, and stays a buyer.
-    def test_username_login_and_buyer_defaults(self):
+    def test_user_has_no_marketplace_role_field(self):
+        with self.assertRaises(FieldDoesNotExist):
+            User._meta.get_field("role")
+
+    # Marketplace accounts start active without administrative privileges.
+    def test_username_login_and_regular_user_defaults(self):
         self.assertIs(get_user_model(), User)
         user = User.objects.create_user(**self.details, password="a-test-password")
         self.assertEqual(user.get_username(), "alex")
         self.assertEqual(user.email, "alex@example.com")
-        self.assertEqual(user.role, User.Role.BUYER)
+        self.assertTrue(user.is_active)
         self.assertFalse(user.is_staff)
         self.assertFalse(user.is_superuser)
         self.assertNotEqual(user.password, "a-test-password")
+        self.assertTrue(user.check_password("a-test-password"))
         self.assertEqual(
             authenticate(username="alex", password="a-test-password"), user
         )
@@ -78,13 +83,13 @@ class UserTests(TestCase):
         with self.assertRaises(IntegrityError), transaction.atomic():
             User.objects.bulk_create([duplicate])
 
-    # A superuser is staff, can change users, and defaults to the seller role.
+    # Django's own flags control staff access and superuser permissions.
     def test_superuser_defaults_and_permissions(self):
         user = User.objects.create_superuser(**self.details, password="a-test-password")
         self.assertEqual(user.username, "alex")
         self.assertEqual(user.email, "alex@example.com")
         self.assertTrue(user.check_password("a-test-password"))
-        self.assertEqual(user.role, User.Role.SELLER)
+        self.assertTrue(user.is_active)
         self.assertTrue(user.is_staff)
         self.assertTrue(user.is_superuser)
         self.assertTrue(user.has_perm("users.change_user"))
@@ -92,8 +97,7 @@ class UserTests(TestCase):
             with self.subTest(flag=flag), self.assertRaises(ValueError):
                 User.objects.create_superuser(**self.details, **{flag: False})
 
-    # Admin can create and edit a seller without making that account staff.
-    def test_admin_can_add_and_edit_a_seller_without_granting_staff_access(self):
+    def test_admin_user_forms_and_default_permissions(self):
         request = RequestFactory().get("/")
         request.user = User(is_staff=True, is_superuser=True)
         user_admin = admin.site.get_model_admin(User)
@@ -103,7 +107,6 @@ class UserTests(TestCase):
         form = add_form(
             data={
                 **self.details,
-                "role": User.Role.SELLER,
                 "usable_password": "true",
                 "password1": "Example-pass-529!",
                 "password2": "Example-pass-529!",
@@ -113,10 +116,11 @@ class UserTests(TestCase):
         user = form.save()
         self.assertEqual(user.username, "alex")
         self.assertTrue(user.check_password("Example-pass-529!"))
-        self.assertEqual(user.role, User.Role.SELLER)
         self.assertFalse(user.is_staff)
         self.assertFalse(user.is_superuser)
         change_form = user_admin.get_form(request, user)(instance=user)
-        for field in (*self.details, "role"):
+        for field in self.details:
             self.assertTrue(form.fields[field].required)
             self.assertTrue(change_form.fields[field].required)
+        for field in ("is_staff", "is_superuser", "is_active"):
+            self.assertIn(field, change_form.fields)

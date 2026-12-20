@@ -6,9 +6,8 @@ from .models import User
 
 @admin.register(User)
 class UserAdmin(BaseUserAdmin):
-    list_display = (*BaseUserAdmin.list_display, "role", "is_active")
-    list_filter = ("role", *BaseUserAdmin.list_filter)
-    fieldsets = (*BaseUserAdmin.fieldsets, ("Marketplace", {"fields": ("role",)}))
+    # Keep Django's built-in filters and permission controls on the edit form.
+    list_display = (*BaseUserAdmin.list_display, "is_active")
     add_fieldsets = (
         (
             None,
@@ -19,7 +18,6 @@ class UserAdmin(BaseUserAdmin):
                     "email",
                     "first_name",
                     "last_name",
-                    "role",
                     "usable_password",
                     "password1",
                     "password2",
