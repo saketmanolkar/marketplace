@@ -1,9 +1,12 @@
+# Generate a fresh password for each test account workflow.
 from secrets import token_urlsafe
 
+# Use the test client, named admin routes and local form times to reproduce browser submissions.
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+# Reload accounts from the database to check the changes made through the admin.
 from .models import User
 
 

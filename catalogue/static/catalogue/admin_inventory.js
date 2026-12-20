@@ -16,17 +16,20 @@ document.addEventListener("DOMContentLoaded", () => {
         if (terms) {
             terms.hidden = !auction;
             for (const input of editable) {
+                // Disabled inputs stay out of the submitted form when switching to fixed price.
                 input.disabled = !auction;
                 input.required = auction && !terms.querySelector("[data-optional-round]");
             }
         }
         if (price) {
+            // Only a pure auction gets its entire pricing configuration from the auction terms.
             const hide = type.value === "AUCTION";
             price.closest(".form-row").hidden = hide;
             price.disabled = priceLocked || hide;
             price.required = !price.disabled;
             label.textContent = type.value === "AUCTION_BUY_NOW" ? "Buy Now price:" : "Price:";
         }
+        // New auctions always create one unit. Existing auctions cannot receive extra stock.
         if (initial) {
             initial.disabled = auction;
             if (auction) initial.value = "1";
@@ -37,5 +40,6 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
     type.addEventListener("change", updateInventory);
+    // Set the initial state on page load, including when Django redisplays a failed submission.
     updateInventory();
 });

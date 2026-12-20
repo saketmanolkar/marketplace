@@ -1,18 +1,23 @@
+# Decode a tiny GIF in memory and store test uploads in a temporary media directory.
 from base64 import b64decode
 from datetime import timedelta
 from tempfile import TemporaryDirectory
 
+# Check admin registration and grant specific permissions to ordinary staff accounts.
 from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+# Submit an actual file through the test client using named admin routes.
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+# Compare the saved auction and inventory rows with the submitted product form.
 from auctions.models import Auction, AuctionStatus
 
 from .models import Category, CategoryName, ListingType, Product, ProductUnit
+# Test the configured stock limit without duplicating its default value.
 from .services import stock_limit
 
 

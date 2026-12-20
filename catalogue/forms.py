@@ -1,8 +1,12 @@
+# Django forms parse the submitted fields before the stock service writes anything.
 from django import forms
+# PermissionDenied blocks unauthorized changes. ValidationError lets staff correct input.
 from django.core.exceptions import PermissionDenied, ValidationError
 
+# Use the auction model for field precision and the shared list of editable terms.
 from auctions.models import CONFIG_FIELDS, Auction
 
+# Apply the same stock limits and listing rules in the admin and the service.
 from .models import AUCTION_TYPES, ListingType, Product
 from .services import stock_limit, validate_stock
 
@@ -27,6 +31,7 @@ def auction_time():
 
 
 class ProductAdminForm(forms.ModelForm):
+    # Auction terms go to the Auction table. Stock inputs determine how many units to create.
     starting_price = Auction._meta.get_field("starting_price").formfield(required=False)
     reserve_price = Auction._meta.get_field("reserve_price").formfield(required=False)
     minimum_increment = Auction._meta.get_field("minimum_increment").formfield(required=False)
@@ -45,6 +50,7 @@ class ProductAdminForm(forms.ModelForm):
         model = Product
         fields = "__all__"
 
+    # Load the inventory controls only on pages that render this form.
     class Media:
         js = ("catalogue/admin_inventory.js",)
 
@@ -135,6 +141,7 @@ class ProductAdminForm(forms.ModelForm):
     def clean(self):
         data = super().clean()
         creating = self.instance._state.adding
+        # Check submitted keys too. A crafted request can include fields hidden by the form.
         if not self.can_configure:
             if any(field in self.data for field in CONFIG_FIELDS):
                 raise PermissionDenied
@@ -155,6 +162,7 @@ class ProductAdminForm(forms.ModelForm):
             except ValidationError as error:
                 self.add_error(field if quantity else "listing_type", error)
             else:
+                # Pass the validated number of new units to ProductAdmin.save_model.
                 self.units_to_create = quantity
         if self.can_configure:
             self.clean_auction(data)

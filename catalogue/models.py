@@ -1,7 +1,10 @@
+# Use an exact decimal value for the smallest allowed purchase price.
 from decimal import Decimal
 
+# Field validators check individual prices. ValidationError also reports invalid field combinations.
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
+# Django models describe the tables, and atomic saves keep inventory checks under lock.
 from django.db import models, transaction
 
 
@@ -53,9 +56,9 @@ AUCTION_TYPES = (ListingType.AUCTION, ListingType.AUCTION_BUY_NOW)
 class ProductQuerySet(models.QuerySet):
     def available(self):
         # OuterRef links the unit search to the current product's primary key.
-        unsold = ProductUnit.objects.filter(product_id=models.OuterRef("pk"), sold=False)
+        available = ProductUnit.objects.available().filter(product_id=models.OuterRef("pk"))
         # EXISTS returns each listing once, even when several units are unsold.
-        return self.filter(models.Exists(unsold))
+        return self.filter(models.Exists(available))
 
 
 # One store listing holds the details shared by its physical instruments.
@@ -69,6 +72,7 @@ class Product(models.Model):
     description = models.TextField()
 
     # Instruments have different specifications. Each listing starts with its own {}.
+    # Each instrument can have different attributes. A callable gives each listing its own dict.
     specifications = models.JSONField(default=dict, blank=True)
     # Only listings with an immediate purchase option have a product price.
     price = models.DecimalField(
@@ -83,6 +87,7 @@ class Product(models.Model):
         max_length=20, choices=ListingType, default=ListingType.FIXED_PRICE
     )
     # Store one image per listing under the products/ folder.
+    # Store the relative path here. The storage backend handles the uploaded file.
     image = models.ImageField(upload_to="products/")
     # Record creation once and refresh the update time on ordinary saves.
     created_at = models.DateTimeField(auto_now_add=True)
@@ -121,6 +126,7 @@ class Product(models.Model):
         ]
 
     def ongoing_auction(self):
+        # Import locally because the auction models also depend on these catalogue models.
         from auctions.models import ONGOING, Auction
 
         return Auction.objects.select_related("product_unit__product").filter(
@@ -175,18 +181,26 @@ class Product(models.Model):
         # An unsaved listing has no stored units to look up.
         if self._state.adding or self.pk is None:
             return 0
-        # Count unsold instruments directly to avoid storing a second inventory total.
-        return self.units.filter(sold=False).count()
+        return self.units.available().count()
 
     @property
     def is_available(self):
         if self._state.adding or self.pk is None:
             return False
         # One unsold unit is enough, so the database can stop at the first match.
-        return self.units.filter(sold=False).exists()
+        return self.units.available().exists()
 
     def __str__(self):
         return self.name
+
+
+class ProductUnitQuerySet(models.QuerySet):
+    def available(self):
+        # Load the status only when this query runs to avoid a circular import at startup.
+        from auctions.models import AuctionStatus
+
+        # A winner has the exclusive claim while payment is pending.
+        return self.filter(sold=False).exclude(auctions__status=AuctionStatus.AWAITING_PAYMENT)
 
 
 # Each row tracks one physical instrument, even when several share a listing.
@@ -195,6 +209,8 @@ class ProductUnit(models.Model):
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="units")
     # New instruments are available until marked as sold.
     sold = models.BooleanField(default=False)
+    # Expose available() on both ProductUnit.objects and the related product.units manager.
+    objects = ProductUnitQuerySet.as_manager()
 
     def clean(self):
         super().clean()
@@ -203,6 +219,7 @@ class ProductUnit(models.Model):
             return
 
         if not self._state.adding:
+            # Check auction history before moving or marking an existing unit sold.
             from auctions.models import ONGOING
 
             if self.auctions.exclude(product_unit__product_id=self.product_id).exists():
@@ -228,5 +245,5 @@ class ProductUnit(models.Model):
 
     def __str__(self):
         # The unit ID distinguishes identical instruments under the same listing.
-        status = "Sold" if self.sold else "Available"
+        status = "Sold" if self.sold else "Unsold"
         return f"{self.product} – Unit {self.pk} ({status})"

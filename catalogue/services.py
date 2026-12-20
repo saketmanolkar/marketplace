@@ -1,9 +1,13 @@
+# Read the batch limit from settings and report invalid stock requests to the caller.
 from django.conf import settings
 from django.core.exceptions import ValidationError
+# An atomic save rolls back the listing, new units and auction terms together.
 from django.db import transaction
 
+# Only copy editable terms so an admin edit cannot replace lifecycle state.
 from auctions.models import CONFIG_FIELDS
 
+# Listing type determines how many physical units the service can create.
 from .models import AUCTION_TYPES, ListingType, Product, ProductUnit
 
 
@@ -22,6 +26,7 @@ def validate_stock(quantity, listing_type, current):
         raise ValidationError("An auction must start with exactly one unit.")
     if creating:
         return
+    # Restocking and changing the selling method must happen in separate saves.
     if quantity and (
         current.listing_type != ListingType.FIXED_PRICE or listing_type != ListingType.FIXED_PRICE
     ):
@@ -53,6 +58,7 @@ def save_product_with_stock(product, quantity, *, auction=None):
 
     # Product.save rechecks the existing unit count on conversion to an auction.
     product.save(force_insert=current is None)
+    # Each requested instrument becomes a row. Batching limits the size of each insert.
     if quantity:
         ProductUnit.objects.bulk_create(
             [ProductUnit(product=product, sold=False) for _ in range(quantity)],
@@ -61,6 +67,7 @@ def save_product_with_stock(product, quantity, *, auction=None):
 
     if auction is not None:
         # A new round uses the existing instrument, including after an unsuccessful sale.
+        # Use the same lock order as bidding and closing. Lock product, then unit, then auction.
         unit = product.units.select_for_update().first()
         if not unit:
             raise ValidationError("An auction requires a physical unit.")

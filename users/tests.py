@@ -1,13 +1,18 @@
+# Capture createsuperuser output and temporarily supply its password through the environment.
 from io import StringIO
 from unittest.mock import patch
 
+# Check admin registration and both the synchronous and asynchronous login paths.
 from django.contrib import admin
 from django.contrib.auth import aauthenticate, authenticate, get_user_model
+# Check missing legacy fields and run the same account command used by manage.py.
 from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.core.management import call_command
+# Isolate duplicate inserts and use RequestFactory to build requests for admin forms.
 from django.db import IntegrityError, transaction
 from django.test import RequestFactory, TestCase
 
+# Compare the project's User class with the model Django resolves from settings.
 from .models import User
 
 

@@ -1,5 +1,7 @@
+# Register the auction and bid history screens with Django Admin.
 from django.contrib import admin
 
+# An auction shows the current state. Bids preserve each individual offer.
 from .models import Auction, Bid
 
 
@@ -25,6 +27,7 @@ class AuctionAdmin(admin.ModelAdmin):
 @admin.register(Bid)
 class BidAdmin(admin.ModelAdmin):
     list_display = ("id", "auction_label", "bidder", "amount", "created_at")
+    # Load the bidder and instrument with each bid to avoid extra queries per row.
     list_select_related = ("auction__product_unit__product", "bidder")
     list_filter = ("created_at", "auction__status")
     search_fields = ("=auction__id", "bidder__email", "auction__product_unit__product__name")

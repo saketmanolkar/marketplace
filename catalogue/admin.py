@@ -1,10 +1,15 @@
+# Admin messages and redirects send staff back to the form after a conflicting update.
 from django.contrib import admin, messages
+# Keep permission failures separate from correctable inventory conflicts.
 from django.core.exceptions import PermissionDenied, ValidationError
+# Count with Q filters computes sold and available stock in the listing query.
 from django.db.models import Count, Q
 from django.shortcuts import redirect
 
+# Keep the admin fieldset in sync with the terms accepted by the auction service.
 from auctions.models import CONFIG_FIELDS
 
+# The form validates input and the service saves the related records in one transaction.
 from .forms import ProductAdminForm
 from .models import AUCTION_TYPES, Category, ListingType, Product, ProductUnit
 from .services import save_product_with_stock
@@ -51,6 +56,7 @@ class ProductAdmin(admin.ModelAdmin):
             "catalogue.add_productunit"
         )
 
+    # Starting a new round requires add permission. Editing an existing round requires change.
     def can_configure_auction(self, request, obj):
         if obj is not None and not self.has_change_permission(request, obj):
             return False
@@ -85,6 +91,7 @@ class ProductAdmin(admin.ModelAdmin):
         )
 
     def save_model(self, request, obj, form, change):
+        # Recheck permissions at save time before the product form changes related tables.
         if form.units_to_create and not request.user.has_perm("catalogue.add_productunit"):
             raise PermissionDenied
         if form.auction:
@@ -106,7 +113,8 @@ class ProductAdmin(admin.ModelAdmin):
         return super().get_queryset(request).annotate(
             unit_count=Count("units"),
             sold_count=Count("units", filter=Q(units__sold=True)),
-            unsold_count=Count("units", filter=Q(units__sold=False)),
+            # A unit awaiting payment is still unsold but unavailable to other customers.
+            available_count=Count("units", filter=Q(units__in=ProductUnit.objects.available())),
         )
 
     @admin.display(description="Total units", ordering="unit_count")
@@ -117,9 +125,9 @@ class ProductAdmin(admin.ModelAdmin):
     def sold_units(self, obj):
         return obj.sold_count
 
-    @admin.display(description="Available units", ordering="unsold_count")
+    @admin.display(description="Available units", ordering="available_count")
     def stock(self, obj):
-        return obj.unsold_count
+        return obj.available_count
 
 
 @admin.register(ProductUnit)

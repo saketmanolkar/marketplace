@@ -1,18 +1,23 @@
+# Start competing auction requests together and simulate dates or failures with patch.
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
 from unittest.mock import patch
 
+# Use a real customer to check that a scheduled auction cannot start with a winner.
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+# Separate model errors from database constraints and test locks on independent connections.
 from django.db import IntegrityError, connections, transaction
 from django.db.models.deletion import ProtectedError
 from django.test import TestCase, TransactionTestCase, skipUnlessDBFeature
 from django.utils import timezone
 
+# Build real listings so auction validation can check unit counts and sale status.
 from catalogue.models import Category, CategoryName, ListingType, Product, ProductUnit
 from catalogue.services import save_product_with_stock
 
+# Test scheduling and state changes on the auction model independently of bidding.
 from .models import Auction, AuctionStatus
 
 

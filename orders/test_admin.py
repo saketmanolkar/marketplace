@@ -1,8 +1,10 @@
+# Resolve admin routes and test them with staff who have different view permissions.
 from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.urls import reverse
 
+# Reuse the model tests' store data to verify read-only cart and order screens.
 from .models import Cart, CartItem, Order, OrderItem, OrderStatus, PaymentStatus, PurchaseType
 from .tests import StoreData
 

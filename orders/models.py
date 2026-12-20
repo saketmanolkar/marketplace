@@ -1,16 +1,22 @@
+# Check payment timestamps with datetime and express money limits as exact decimals.
 from datetime import datetime
 from decimal import Decimal
 
+# Link carts and orders to the configured account model.
 from django.conf import settings
+# Use field validators for price limits and ValidationError for inconsistent purchase details.
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
+# Django declares database constraints here and supplies timezone-aware creation times.
 from django.db import models
 from django.utils import timezone
 
+# An order line can refer to an auction round and always identifies one physical unit.
 from auctions.models import Auction
 from catalogue.models import ListingType, Product, ProductUnit
 
 
+# Each account can have at most one cart. A cart line requests a quantity of a product.
 class Cart(models.Model):
     id = models.BigAutoField(primary_key=True)
     user = models.OneToOneField(
@@ -68,6 +74,7 @@ class CartItem(models.Model):
         return f"{self.product} × {self.quantity}"
 
 
+# Track the order and its payment separately so a failed attempt can remain on record.
 class OrderStatus(models.TextChoices):
     PENDING = "PENDING", "Pending"
     CONFIRMED = "CONFIRMED", "Confirmed"
@@ -82,6 +89,7 @@ class PaymentStatus(models.TextChoices):
 
 class Order(models.Model):
     id = models.BigAutoField(primary_key=True)
+    # Protect purchase history from deletion when an account is removed.
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="orders", db_index=False
     )
@@ -147,6 +155,7 @@ class Order(models.Model):
         return f"Order #{self.pk}"
 
 
+# The purchase method determines whether an order line needs an auction reference.
 class PurchaseType(models.TextChoices):
     FIXED_PRICE = "FIXED_PRICE", "Fixed Price"
     BUY_NOW = "BUY_NOW", "Buy Now"
@@ -163,6 +172,7 @@ class OrderItem(models.Model):
     auction = models.ForeignKey(
         Auction, on_delete=models.PROTECT, related_name="order_items", null=True, blank=True
     )
+    # Record the agreed price so future listing changes cannot change past purchases.
     purchase_price = models.DecimalField(
         max_digits=12, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))]
     )
@@ -224,6 +234,7 @@ class OrderItem(models.Model):
         auction = Auction.objects.filter(pk=self.auction_id).first()
         if not auction or auction.product_unit_id != self.product_unit_id:
             raise ValidationError({"auction": "The auction must belong to this instrument."})
+        # An auction win must belong to the winning customer and use the final auction price.
         if self.purchase_type == PurchaseType.AUCTION_WIN:
             if (
                 auction.winner_id is None

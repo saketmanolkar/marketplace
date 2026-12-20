@@ -1,14 +1,19 @@
+# Compare stored currency amounts exactly after reading them back from PostgreSQL.
 from decimal import Decimal
 
+# Test access with ordinary accounts and explicit view permissions.
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+# Separate model validation, database rejection and protected foreign key failures.
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
+# Use the test client and named admin URLs to check access and timestamps.
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+# Create a complete listing before inserting history directly through the Bid model.
 from catalogue.services import save_product_with_stock
 
 from .models import Bid
@@ -28,6 +33,7 @@ class BidData(TestCase):
         )
 
 
+# These tests cover stored records. Bid acceptance and price updates have separate service tests.
 class BidTests(BidData):
     def test_creation_records_amount_and_time_without_changing_auction(self):
         price = self.auction.current_price

@@ -1,7 +1,9 @@
+# RunPython supplies the historical model registry when this migration runs.
 from django.db import migrations
 
 
 def seed_categories(apps, schema_editor):
+    # Use the category definition and database connection for this point in migration history.
     Category = apps.get_model("catalogue", "Category")
     categories = Category.objects.using(schema_editor.connection.alias)
     for code in ("STRING", "PERCUSSION", "KEYBOARD", "WIND"):

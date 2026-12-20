@@ -1,12 +1,17 @@
+# Validate time boundaries with datetime and express minimum prices exactly with Decimal.
 from datetime import datetime
 from decimal import Decimal
 
+# Use the configured user model for both bidders and winners.
 from django.conf import settings
+# Validators give field-level feedback before writes reach PostgreSQL.
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
+# Transactions keep the rows locked while Django checks time and inventory rules.
 from django.db import models, transaction
 from django.utils import timezone
 
+# The listing sets the selling method. Each auction tracks a specific physical unit.
 from catalogue.models import AUCTION_TYPES, Product, ProductUnit
 
 
@@ -21,6 +26,7 @@ class AuctionStatus(models.TextChoices):
 
 # A winner awaiting payment still has a claim on the instrument.
 ONGOING = (AuctionStatus.SCHEDULED, AuctionStatus.ACTIVE, AuctionStatus.AWAITING_PAYMENT)
+# Only these terms can be edited through the product form before a round starts.
 CONFIG_FIELDS = ("starting_price", "reserve_price", "minimum_increment", "start_time", "end_time")
 
 
@@ -89,6 +95,7 @@ class Auction(models.Model):
         super().clean()
         errors = {}
         scheduling = self._state.adding
+        # Start at the opening price even though the bid history is still empty.
         if self._state.adding:
             if self.current_price is None:
                 self.current_price = self.starting_price
@@ -123,6 +130,7 @@ class Auction(models.Model):
         times = (self.start_time, self.end_time)
         if all(isinstance(t, datetime) and timezone.is_aware(t) for t in times):
             # Existing rounds must still be able to advance after their start time.
+            # Closing an existing round must still work after its original start has passed.
             if scheduling and self.start_time <= timezone.now():
                 errors["start_time"] = "Choose a start time in the future (UTC)."
             if self.end_time <= self.start_time:
@@ -154,6 +162,7 @@ class Auction(models.Model):
         return f"{self.product_unit} – {self.get_status_display()}"
 
 
+# The placement service applies bidding rules. This model stores each accepted amount.
 class Bid(models.Model):
     id = models.BigAutoField(primary_key=True)
     # The composite indexes below also cover lookups by each foreign key.
@@ -169,6 +178,7 @@ class Bid(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
+        # Only grant a view permission by default. A database trigger also protects bulk writes.
         default_permissions = ("view",)
         constraints = [
             models.CheckConstraint(condition=models.Q(amount__gt=0), name="bid_positive_amount"),

@@ -1,11 +1,15 @@
+# Compare the stored fixed price exactly, including its fractional currency units.
 from decimal import Decimal
 
+# Use model metadata to check that listings have no seller field or reverse user relation.
 from django.contrib.auth import get_user_model
 from django.core.exceptions import FieldDoesNotExist, ValidationError
+# Isolate failed writes in a transaction so each database constraint can be checked in turn.
 from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
 from django.test import TestCase
 
+# Use the seeded categories and exercise listings with their individual physical units.
 from .models import Category, CategoryName, ListingType, Product, ProductUnit
 
 

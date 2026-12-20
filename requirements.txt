@@ -1,9 +1,17 @@
+# Bridge asynchronous and synchronous code in Django.
 asgiref==3.14.0
+# Provide the ORM, authentication, admin site, migrations and test runner.
 Django==6.1.4
+# Support cross-origin browser requests when CORS middleware is configured.
 django-cors-headers==4.9.0
+# Provide serializers, API views and permissions for REST endpoints.
 djangorestframework==3.18.3
+# Validate uploaded instrument images for Django's ImageField.
 pillow==13.0.0
+# Connect Django to PostgreSQL. The binary package bundles the compiled driver and libraries.
 psycopg==3.3.10
 psycopg-binary==3.3.10
+# Load local settings from .env when Django starts.
 python-dotenv==1.2.4
+# Parse and format SQL for Django's database tools.
 sqlparse==0.6.1

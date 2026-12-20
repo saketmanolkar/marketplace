@@ -1,8 +1,11 @@
+# Use Django admin inlines to display line items on the parent cart or order.
 from django.contrib import admin
 
+# Carts show requested quantities. Orders identify purchased units and recorded prices.
 from .models import Cart, CartItem, Order, OrderItem
 
 
+# Place this mixin before Django's admin classes so its permission methods take precedence.
 class InspectionOnly:
     # Keep Django's view permission checks and block writes, including direct POSTs.
     def has_add_permission(self, request, obj=None):
@@ -42,6 +45,7 @@ class CartItemAdmin(InspectionOnly, admin.ModelAdmin):
     list_filter = ("product__listing_type", "product__category", "created_at")
 
 
+# Fetch the product names used by both unit and auction labels in the same query.
 class OrderItemInline(InspectionOnly, admin.TabularInline):
     model = OrderItem
     fields = ("product_unit", "purchase_type", "auction", "purchase_price", "created_at")

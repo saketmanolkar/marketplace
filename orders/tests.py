@@ -1,18 +1,24 @@
+# Use precise amounts and timestamps when checking purchase and payment records.
 from datetime import timedelta
 from decimal import Decimal
+# Generate combinations of order status, payment status and payment time.
 from itertools import product
 
+# Use real customer accounts and distinguish validation errors from protected deletions.
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+# Run database checks inside savepoints to recover cleanly from expected constraint failures.
 from django.db import IntegrityError, connection, transaction
 from django.db.models.deletion import ProtectedError
 from django.test import TestCase
 from django.utils import timezone
 
+# Create the listing and auction history referenced by each purchase type.
 from auctions.models import Auction, AuctionStatus
 from catalogue.models import Category, CategoryName, ListingType, Product, ProductUnit
 from catalogue.services import save_product_with_stock
 
+# Test carts and order history independently of a checkout view.
 from .models import Cart, CartItem, Order, OrderItem, OrderStatus, PaymentStatus, PurchaseType
 
 

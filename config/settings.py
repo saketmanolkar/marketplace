@@ -10,10 +10,13 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
+# Path locates project files independently of the working directory. os reads environment values.
 import os
 from pathlib import Path
 
+# Django supplies a temporary signing key for local debugging if no key was configured.
 from django.core.management.utils import get_random_secret_key
+# Load local database and Django settings without overriding existing environment values.
 from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -80,8 +83,10 @@ INSTALLED_APPS = [
     'orders.apps.OrdersConfig',
 ]
 
+# Resolve authentication and user foreign keys to the marketplace's email-based account.
 AUTH_USER_MODEL = 'users.User'
 
+# Sessions must load before authentication can attach the signed-in user to a request.
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -161,6 +166,7 @@ AUTH_PASSWORD_VALIDATORS = [
 
 LANGUAGE_CODE = 'en-us'
 
+# The auction form and the worker use UTC for start and end times.
 TIME_ZONE = 'UTC'
 
 USE_I18N = True
@@ -171,6 +177,7 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
+# Django serves packaged assets such as the inventory script under this URL prefix.
 STATIC_URL = 'static/'
 
 
@@ -184,6 +191,7 @@ MEDIA_ROOT = BASE_DIR / 'media'
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
+# Development emails appear in the console so local testing does not send mail.
 MAILERS = {
     'default': {
         'BACKEND': 'django.core.mail.backends.console.EmailBackend',

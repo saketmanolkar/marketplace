@@ -1,13 +1,17 @@
+# Use a barrier to coordinate stock updates and patch to simulate a partial insert.
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
 from unittest.mock import patch
 
+# Distinguish a rejected quantity from a database failure during a batch.
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, connections
+# Override the stock limit locally and use separate transactions for lock tests.
 from django.test import TestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.utils import timezone
 
+# Race restocking against converting the same listing to a single-unit auction.
 from auctions.models import Auction
 
 from .models import Category, CategoryName, ListingType, Product, ProductUnit
@@ -67,6 +71,7 @@ class InventoryTests(TestCase):
         self.assertEqual(product.units.get(), original)
 
     @staticmethod
+    # Write a real row before failing so a missing rollback would leave visible stock.
     def fail_after_one_unit(units, **kwargs):
         units[0].save()
         raise IntegrityError("Simulated batch failure")

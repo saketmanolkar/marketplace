@@ -7,8 +7,10 @@ For more information on this file, see
 https://docs.djangoproject.com/en/6.1/howto/deployment/asgi/
 """
 
+# Choose the settings module before Django builds the application for an ASGI server.
 import os
 
+# ASGI servers pass requests to the asynchronous callable returned by this factory.
 from django.core.asgi import get_asgi_application
 
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')

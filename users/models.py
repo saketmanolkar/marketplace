@@ -1,5 +1,8 @@
+# Extend Django's account and manager classes to retain password and permission handling.
 from django.contrib.auth.models import AbstractUser, UserManager as DjangoUserManager
+# Apply Django's username rules when a customer supplies a display name.
 from django.contrib.auth.validators import UnicodeUsernameValidator
+# Use Lower in both the login query and the database uniqueness constraint.
 from django.db import models
 from django.db.models.functions import Lower
 
@@ -16,6 +19,7 @@ class UserManager(DjangoUserManager):
             login_email=self.normalize_email(email)
         )
 
+    # Django calls the lookup argument username even when the sign-in field is email.
     def get_by_natural_key(self, username):
         return self._by_email(username).get()
 
@@ -35,6 +39,7 @@ class UserManager(DjangoUserManager):
 
         username = self.model.normalize_username((username or "").strip()) or None
         user = self.model(email=email, username=username, **extra_fields)
+        # Hash supplied passwords and mark accounts without a password as unusable for password login.
         user.set_password(password)
         user.full_clean(validate_unique=False, validate_constraints=False)
         return user
@@ -43,6 +48,7 @@ class UserManager(DjangoUserManager):
     def create_user(self, email, password=None, *, username=None, **extra_fields):
         return super().create_user(username, email, password, **extra_fields)
 
+    # Mark write methods so the Django template engine will not call them during rendering.
     create_user.alters_data = True
 
     async def acreate_user(self, email, password=None, *, username=None, **extra_fields):
@@ -76,6 +82,7 @@ class User(AbstractUser):
     first_name = models.CharField(max_length=150)
     last_name = models.CharField(max_length=150)
 
+    # Authentication uses email. The superuser command also prompts for both names.
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = ["first_name", "last_name"]
 
@@ -99,5 +106,6 @@ class User(AbstractUser):
 
     def save(self, **kwargs):
         self.email = UserManager.normalize_email(self.email)
+        # Store missing display names as NULL so several accounts can leave this field blank.
         self.username = (self.username or "").strip() or None
         super().save(**kwargs)

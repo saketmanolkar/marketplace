@@ -1,6 +1,8 @@
+# Register the custom account with the admin site and reuse Django's password forms.
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 
+# Use the same email-based account model that authentication uses.
 from .models import User
 
 
@@ -14,6 +16,7 @@ class UserAdmin(BaseUserAdmin):
         ("Personal info", {"fields": ("first_name", "last_name", "username")}),
         *BaseUserAdmin.fieldsets[2:],  # Keep permissions and important dates.
     )
+    # New accounts need password confirmation. Existing accounts use the password change form.
     add_fieldsets = (
         (
             None,
