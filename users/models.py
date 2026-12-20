@@ -1,4 +1,5 @@
 from django.contrib.auth.models import AbstractUser, UserManager as DjangoUserManager
+from django.contrib.auth.validators import UnicodeUsernameValidator
 from django.db import models
 from django.db.models.functions import Lower
 
@@ -9,29 +10,74 @@ class UserManager(DjangoUserManager):
         # Both parts of the address are case-insensitive for this application.
         return (email or "").strip().lower()
 
+    # Django calls these lookups for login. Match the unique index on lower(email).
+    def _by_email(self, email):
+        return self.alias(login_email=Lower("email")).filter(
+            login_email=self.normalize_email(email)
+        )
+
+    def get_by_natural_key(self, username):
+        return self._by_email(username).get()
+
+    async def aget_by_natural_key(self, username):
+        return await self._by_email(username).aget()
+
     def _create_user_object(self, username, email, password, **extra_fields):
-        # Django shares this step across sync and async user and superuser creation.
-        username = (username or "").strip()
-        if not (email or "").strip():
+        # Both sync and async creation use this validation before saving.
+        email = self.normalize_email(email)
+        if not email:
             raise ValueError("An email address is required.")
-        for field in ("first_name", "last_name"):
+        for field in self.model.REQUIRED_FIELDS:
             value = (extra_fields.get(field) or "").strip()
             if not value:
                 raise ValueError(f"{field} is required.")
             extra_fields[field] = value
 
-        user = super()._create_user_object(username, email, password, **extra_fields)
+        username = self.model.normalize_username((username or "").strip()) or None
+        user = self.model(email=email, username=username, **extra_fields)
+        user.set_password(password)
         user.full_clean(validate_unique=False, validate_constraints=False)
         return user
 
+    # Accept email first while keeping Django's staff and superuser checks.
+    def create_user(self, email, password=None, *, username=None, **extra_fields):
+        return super().create_user(username, email, password, **extra_fields)
+
+    create_user.alters_data = True
+
+    async def acreate_user(self, email, password=None, *, username=None, **extra_fields):
+        return await super().acreate_user(username, email, password, **extra_fields)
+
+    acreate_user.alters_data = True
+
+    def create_superuser(self, email, password=None, *, username=None, **extra_fields):
+        return super().create_superuser(username, email, password, **extra_fields)
+
+    create_superuser.alters_data = True
+
+    async def acreate_superuser(self, email, password=None, *, username=None, **extra_fields):
+        return await super().acreate_superuser(username, email, password, **extra_fields)
+
+    acreate_superuser.alters_data = True
+
 
 class User(AbstractUser):
+    # PostgreSQL allows multiple NULLs while keeping supplied display names unique.
+    username = models.CharField(
+        max_length=150,
+        blank=True,
+        null=True,
+        unique=True,
+        validators=[UnicodeUsernameValidator()],
+        help_text="Optional display name. Use your email address to sign in.",
+        error_messages={"unique": "A user with that username already exists."},
+    )
     email = models.EmailField("email address", unique=True)
     first_name = models.CharField(max_length=150)
     last_name = models.CharField(max_length=150)
 
-    USERNAME_FIELD = "username"
-    REQUIRED_FIELDS = ["email", "first_name", "last_name"]
+    USERNAME_FIELD = "email"
+    REQUIRED_FIELDS = ["first_name", "last_name"]
 
     objects = UserManager()
 
@@ -40,11 +86,10 @@ class User(AbstractUser):
         constraints = [
             # Case-insensitive uniqueness on email.
             models.UniqueConstraint(Lower("email"), name="users_email_ci_unique"),
-            # Reject blank username, email, first name, or last name.
+            # Email and both names are required for every account.
             models.CheckConstraint(
                 condition=(
-                    ~models.Q(username="")
-                    & ~models.Q(email="")
+                    ~models.Q(email="")
                     & ~models.Q(first_name="")
                     & ~models.Q(last_name="")
                 ),
@@ -54,4 +99,5 @@ class User(AbstractUser):
 
     def save(self, **kwargs):
         self.email = UserManager.normalize_email(self.email)
+        self.username = (self.username or "").strip() or None
         super().save(**kwargs)

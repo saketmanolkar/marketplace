@@ -14,10 +14,10 @@ class CatalogueAdminTests(TestCase):
     def setUpTestData(cls):
         User = get_user_model()
         cls.manager = User.objects.create_superuser(
-            username="manager", email="manager@example.com", first_name="Sam", last_name="Lee"
+            email="manager@example.com", first_name="Sam", last_name="Lee"
         )
         cls.owner = User.objects.create_user(
-            username="musician", email="music@example.com", first_name="Alex", last_name="Shah"
+            email="music@example.com", first_name="Alex", last_name="Shah"
         )
         cls.category = Category.objects.get(name=CategoryName.STRING)
 
@@ -52,6 +52,8 @@ class CatalogueAdminTests(TestCase):
             content_type="image/gif",
         )
         products_url = reverse("admin:catalogue_product_changelist")
+        self.assertIsNone(self.owner.username)
+        self.assertContains(self.client.get(reverse("admin:catalogue_product_add")), self.owner.email)
         with TemporaryDirectory() as media, self.settings(MEDIA_ROOT=media):
             response = self.client.post(
                 reverse("admin:catalogue_product_add"),
@@ -68,14 +70,20 @@ class CatalogueAdminTests(TestCase):
                 },
             )
             self.assertRedirects(response, products_url)
-        product = Product.objects.get(seller=self.owner)
+            product = Product.objects.get(seller=self.owner)
+            self.assertEqual(product.category, self.category)
+            self.assertEqual(product.specifications, {"strings": 6})
+            self.assertEqual(product.image.url, "/media/products/guitar.gif")
+            self.assertTrue(product.image.storage.exists(product.image.name))
         add_url = reverse("admin:catalogue_productunit_add")
         units_url = reverse("admin:catalogue_productunit_changelist")
-        self.assertContains(self.client.get(add_url), f"#{product.pk}, {self.owner}")
+        self.assertContains(self.client.get(add_url), f"#{product.pk}, {self.owner.email}")
         for _ in range(2):
             response = self.client.post(add_url, {"product": product.pk, "_save": "Save"})
             self.assertRedirects(response, units_url)
         self.assertEqual(product.available_units, 2)
+        self.assertTrue(product.is_available)
+        self.assertEqual(list(Product.objects.available()), [product])
 
         unit = product.units.first()
         response = self.client.post(
@@ -84,8 +92,23 @@ class CatalogueAdminTests(TestCase):
         )
         self.assertRedirects(response, units_url)
         self.assertEqual(product.available_units, 1)
-        response = self.client.get(products_url, {"q": self.owner.username})
+        response = self.client.get(products_url, {"q": self.owner.email})
         self.assertContains(response, '<td class="field-stock">1</td>', html=True)
+
+    def test_search_products_and_units_by_owner_email(self):
+        for owner in (self.manager, self.owner):
+            product = Product.objects.create(
+                seller=owner, category=self.category, name="Guitar", description="Demo",
+                price="500.00", image="products/guitar.jpg",
+            )
+            ProductUnit.objects.create(product=product)
+        for model in ("product", "productunit"):
+            with self.subTest(model=model):
+                url = reverse(f"admin:catalogue_{model}_changelist")
+                response = self.client.get(url, {"q": self.owner.email.upper()})
+                self.assertEqual(response.context["cl"].result_count, 1)
+                self.assertContains(response, self.owner.email)
+                self.assertNotContains(response, self.manager.email)
 
     def test_admin_rejects_second_auction_unit(self):
         product = Product.objects.create(

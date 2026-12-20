@@ -12,15 +12,15 @@ class AdminWorkflowTests(TestCase):
     def setUp(self):
         self.password = token_urlsafe(24)
 
-    def login_to_admin(self, username):
+    def login_to_admin(self, identifier):
+        # Django's login form still posts the email under the key "username".
         return self.client.post(
             reverse("admin:login"),
-            {"username": username, "password": self.password, "next": reverse("admin:index")},
+            {"username": identifier, "password": self.password, "next": reverse("admin:index")},
         )
 
     def create_manager(self):
         return User.objects.create_superuser(
-            username="manager",
             email="manager@example.com",
             first_name="Sam",
             last_name="Shah",
@@ -31,7 +31,7 @@ class AdminWorkflowTests(TestCase):
         # The admin form submits dates and times separately and omits unchecked boxes.
         joined = timezone.localtime(user.date_joined)
         data = {
-            "username": user.username,
+            "username": user.username or "",
             "email": user.email,
             "first_name": user.first_name,
             "last_name": user.last_name,
@@ -44,15 +44,26 @@ class AdminWorkflowTests(TestCase):
         self.assertRedirects(self.client.post(url, data), reverse("admin:users_user_changelist"))
         user.refresh_from_db()
 
+    def test_login_label_and_rejection_of_display_name(self):
+        manager = self.create_manager()
+        manager.username = "display_name"
+        manager.save()
+        page = self.client.get(reverse("admin:login"))
+        self.assertEqual(page.context["form"].fields["username"].label, "Email address")
+        self.assertContains(page, "Email address:")
+        response = self.login_to_admin(manager.username)
+        self.assertTrue(response.context["form"].non_field_errors())
+        self.assertNotIn("_auth_user_id", self.client.session)
+        self.assertRedirects(self.login_to_admin(manager.email), reverse("admin:index"))
+
     def test_superuser_can_log_in_create_and_edit_a_user(self):
         manager = self.create_manager()
-        self.assertRedirects(self.login_to_admin(manager.username), reverse("admin:index"))
+        self.assertRedirects(self.login_to_admin(manager.email.upper()), reverse("admin:index"))
 
         response = self.client.post(
             reverse("admin:users_user_add"),
             {
-                "username": "taylor",
-                "email": "taylor@example.com",
+                "email": "  Taylor@Example.com  ",
                 "first_name": "Taylor",
                 "last_name": "Shah",
                 "usable_password": "true",
@@ -62,21 +73,45 @@ class AdminWorkflowTests(TestCase):
             },
         )
         self.assertEqual(response.status_code, 302)
-        user = User.objects.get(username="taylor")
+        user = User.objects.get(email="taylor@example.com")
+        self.assertIsNone(user.username)
         self.assertTrue(user.is_active)
         self.assertFalse(user.is_staff)
         self.assertFalse(user.is_superuser)
         self.assertTrue(user.check_password(self.password))
 
-        self.edit_user(user, first_name="Robin", is_active="on")
+        self.edit_user(user, first_name="Robin", username="robin", is_active="on")
         self.assertEqual(user.first_name, "Robin")
+        self.assertEqual(user.username, "robin")
         self.assertFalse(user.is_staff)
         self.assertFalse(user.is_superuser)
+        self.edit_user(user, username="", is_active="on")
+        self.assertIsNone(user.username)
+
+    def test_admin_search_and_password_change(self):
+        self.client.force_login(self.create_manager())
+        user = User.objects.create_user(
+            email="music@example.com", first_name="Taylor", last_name="Lee",
+            username="guitarist", password=self.password,
+        )
+        for query in ("MUSIC@example.com", "Taylor", "Lee", "guitarist"):
+            with self.subTest(query=query):
+                response = self.client.get(reverse("admin:users_user_changelist"), {"q": query})
+                self.assertEqual(list(response.context["cl"].result_list), [user])
+
+        new_password = token_urlsafe(24)
+        response = self.client.post(
+            reverse("admin:auth_user_password_change", args=[user.pk]),
+            {"usable_password": "true", "password1": new_password, "password2": new_password},
+        )
+        self.assertRedirects(response, reverse("admin:users_user_change", args=[user.pk]))
+        user.refresh_from_db()
+        self.assertTrue(user.check_password(new_password))
+        self.assertFalse(user.check_password(self.password))
 
     def test_superuser_can_manage_account_status_and_privileges(self):
         self.client.force_login(self.create_manager())
         user = User.objects.create_user(
-            username="taylor",
             email="taylor@example.com",
             first_name="Taylor",
             last_name="Shah",
@@ -90,20 +125,18 @@ class AdminWorkflowTests(TestCase):
 
     def test_regular_user_cannot_log_in_to_admin(self):
         user = User.objects.create_user(
-            username="taylor",
             email="taylor@example.com",
             first_name="Taylor",
             last_name="Shah",
             password=self.password,
         )
-        response = self.login_to_admin(user.username)
+        response = self.login_to_admin(user.email)
         self.assertTrue(response.context["form"].non_field_errors())
         self.assertNotIn("_auth_user_id", self.client.session)
         self.assertEqual(self.client.get(reverse("admin:index")).status_code, 302)
 
     def test_staff_without_user_permissions_cannot_manage_users(self):
         staff = User.objects.create_user(
-            username="assistant",
             email="assistant@example.com",
             first_name="Lee",
             last_name="Shah",

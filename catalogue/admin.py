@@ -33,7 +33,7 @@ class ProductAdmin(admin.ModelAdmin):
         "updated_at",
     )
     list_filter = ("category", "listing_type")
-    search_fields = ("name", "seller__username")
+    search_fields = ("name", "seller__email")
     list_select_related = ("seller", "category")
     readonly_fields = ("available_units", "created_at", "updated_at")
 
@@ -52,14 +52,14 @@ class ProductAdmin(admin.ModelAdmin):
 class ProductUnitAdmin(admin.ModelAdmin):
     list_display = ("id", "product", "listing_id", "seller", "sold")
     list_filter = ("sold", "product__category")
-    search_fields = ("product__name", "product__seller__username")
+    search_fields = ("product__name", "product__seller__email")
     list_select_related = ("product__seller",)
 
     @admin.display(description="Product ID", ordering="product_id")
     def listing_id(self, obj):
         return obj.product_id
 
-    @admin.display(ordering="product__seller__username")
+    @admin.display(ordering="product__seller__email")
     def seller(self, obj):
         return obj.product.seller
 

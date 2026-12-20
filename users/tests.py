@@ -1,6 +1,10 @@
+from io import StringIO
+from unittest.mock import patch
+
 from django.contrib import admin
-from django.contrib.auth import authenticate, get_user_model
+from django.contrib.auth import aauthenticate, authenticate, get_user_model
 from django.core.exceptions import FieldDoesNotExist, ValidationError
+from django.core.management import call_command
 from django.db import IntegrityError, transaction
 from django.test import RequestFactory, TestCase
 
@@ -10,7 +14,6 @@ from .models import User
 class UserTests(TestCase):
     # Shared identity values. The mixed-case email checks normalization.
     details = {
-        "username": "alex",
         "email": "Alex@Example.COM",
         "first_name": "Alex",
         "last_name": "Shah",
@@ -21,10 +24,11 @@ class UserTests(TestCase):
             User._meta.get_field("role")
 
     # Marketplace accounts start active without administrative privileges.
-    def test_username_login_and_regular_user_defaults(self):
+    def test_email_login_and_regular_user_defaults(self):
         self.assertIs(get_user_model(), User)
         user = User.objects.create_user(**self.details, password="a-test-password")
-        self.assertEqual(user.get_username(), "alex")
+        self.assertIsNone(user.username)
+        self.assertEqual(user.get_username(), "alex@example.com")
         self.assertEqual(user.email, "alex@example.com")
         self.assertTrue(user.is_active)
         self.assertFalse(user.is_staff)
@@ -32,20 +36,54 @@ class UserTests(TestCase):
         self.assertNotEqual(user.password, "a-test-password")
         self.assertTrue(user.check_password("a-test-password"))
         self.assertEqual(
-            authenticate(username="alex", password="a-test-password"), user
+            authenticate(email="alex@example.com", password="a-test-password"), user
+        )
+        self.assertEqual(
+            authenticate(email="  ALEX@Example.COM  ", password="a-test-password"), user
         )
 
-    # Email is stored on the account, but it is not accepted as a login name.
-    def test_email_is_not_a_login_identifier(self):
+    def test_optional_display_name_cannot_be_used_to_log_in(self):
+        user = User.objects.create_user(**self.details, username="alex", password="a-test-password")
+        self.assertIsNone(authenticate(username=user.username, password="a-test-password"))
+        self.assertEqual(authenticate(email=user.email, password="a-test-password"), user)
+
+    def test_wrong_password_and_inactive_account_are_rejected(self):
         user = User.objects.create_user(**self.details, password="a-test-password")
+        self.assertIsNone(authenticate(email=user.email, password="wrong"))
+        user.is_active = False
+        user.save(update_fields=["is_active"])
         self.assertIsNone(authenticate(email=user.email, password="a-test-password"))
-        self.assertIsNone(authenticate(username=user.email, password="a-test-password"))
+
+    def test_multiple_missing_and_blank_usernames_are_stored_as_null(self):
+        for index, optional in enumerate(({}, {}, {"username": ""}, {"username": "  "})):
+            User.objects.create_user(
+                f"music{index}@example.com", first_name="Alex", last_name="Shah", **optional
+            )
+        self.assertEqual(User.objects.filter(username__isnull=True).count(), 4)
+
+    async def test_async_creation_and_email_authentication(self):
+        user = await User.objects.acreate_user(**self.details, password="a-test-password")
+        self.assertIsNone(user.username)
+        self.assertEqual(
+            await aauthenticate(email="ALEX@example.com", password="a-test-password"), user
+        )
+        manager = await User.objects.acreate_superuser(
+            "Admin@Example.com", "a-test-password", first_name="Sam", last_name="Shah"
+        )
+        self.assertTrue(manager.is_staff and manager.is_superuser)
+        self.assertIsNone(manager.username)
+        self.assertTrue(await manager.acheck_password("a-test-password"))
+        for flag in ("is_staff", "is_superuser"):
+            with self.subTest(flag=flag), self.assertRaises(ValueError):
+                await User.objects.acreate_superuser(**self.details, **{flag: False})
 
     # Two accounts cannot share a username, even with different emails.
     def test_duplicate_username_with_different_email(self):
-        User.objects.create_user(**self.details)
+        User.objects.create_user(**self.details, username="alex")
         with self.assertRaises(IntegrityError), transaction.atomic():
-            User.objects.create_user(**{**self.details, "email": "other@example.com"})
+            User.objects.create_user(
+                **{**self.details, "username": "alex", "email": "other@example.com"}
+            )
 
     # Email uniqueness ignores letter case, so a second username cannot reuse it.
     def test_duplicate_email_with_different_username(self):
@@ -55,13 +93,21 @@ class UserTests(TestCase):
                 **{**self.details, "username": "other", "email": "ALEX@example.com"}
             )
 
-    # Username is the login field. Blank username, email, first name, or last name is rejected.
     def test_required_fields(self):
-        self.assertEqual(User.USERNAME_FIELD, "username")
-        self.assertCountEqual(User.REQUIRED_FIELDS, ["email", "first_name", "last_name"])
+        self.assertEqual(User.USERNAME_FIELD, "email")
+        self.assertEqual(User.REQUIRED_FIELDS, ["first_name", "last_name"])
         for field in self.details:
             with self.subTest(field=field), self.assertRaises(ValueError):
                 User.objects.create_user(**{**self.details, field: "  "})
+        for field in User.REQUIRED_FIELDS:
+            with self.subTest(missing=field), self.assertRaises(ValueError):
+                User.objects.create_user(**{k: v for k, v in self.details.items() if k != field})
+
+    def test_database_rejects_empty_identity_fields_when_validation_is_skipped(self):
+        for field in self.details:
+            user = User(**{**self.details, field: ""})
+            with self.subTest(field=field), self.assertRaises(IntegrityError), transaction.atomic():
+                User.objects.bulk_create([user])
 
     # Usernames cannot contain spaces, and emails must be real addresses.
     def test_invalid_username_and_email(self):
@@ -86,7 +132,7 @@ class UserTests(TestCase):
     # Django's own flags control staff access and superuser permissions.
     def test_superuser_defaults_and_permissions(self):
         user = User.objects.create_superuser(**self.details, password="a-test-password")
-        self.assertEqual(user.username, "alex")
+        self.assertIsNone(user.username)
         self.assertEqual(user.email, "alex@example.com")
         self.assertTrue(user.check_password("a-test-password"))
         self.assertTrue(user.is_active)
@@ -97,12 +143,21 @@ class UserTests(TestCase):
             with self.subTest(flag=flag), self.assertRaises(ValueError):
                 User.objects.create_superuser(**self.details, **{flag: False})
 
+    def test_createsuperuser_command_requires_no_username(self):
+        with patch.dict("os.environ", {"DJANGO_SUPERUSER_PASSWORD": "a-test-password"}):
+            call_command("createsuperuser", interactive=False, stdout=StringIO(), **self.details)
+        user = User.objects.get(email="alex@example.com")
+        self.assertIsNone(user.username)
+        self.assertTrue(user.is_superuser and user.is_staff)
+        self.assertTrue(user.check_password("a-test-password"))
+
     def test_admin_user_forms_and_default_permissions(self):
         request = RequestFactory().get("/")
         request.user = User(is_staff=True, is_superuser=True)
         user_admin = admin.site.get_model_admin(User)
-        self.assertIn("username", user_admin.list_display)
-        self.assertCountEqual(user_admin.search_fields, self.details)
+        self.assertEqual(user_admin.list_display[0], "email")
+        self.assertEqual(user_admin.ordering, ("email",))
+        self.assertCountEqual(user_admin.search_fields, (*self.details, "username"))
         add_form = user_admin.get_form(request)
         form = add_form(
             data={
@@ -114,7 +169,7 @@ class UserTests(TestCase):
         )
         self.assertTrue(form.is_valid(), form.errors)
         user = form.save()
-        self.assertEqual(user.username, "alex")
+        self.assertIsNone(user.username)
         self.assertTrue(user.check_password("Example-pass-529!"))
         self.assertFalse(user.is_staff)
         self.assertFalse(user.is_superuser)
@@ -122,5 +177,7 @@ class UserTests(TestCase):
         for field in self.details:
             self.assertTrue(form.fields[field].required)
             self.assertTrue(change_form.fields[field].required)
-        for field in ("is_staff", "is_superuser", "is_active"):
+        self.assertFalse(form.fields["username"].required)
+        self.assertFalse(change_form.fields["username"].required)
+        for field in ("is_staff", "is_superuser", "is_active", "groups", "user_permissions"):
             self.assertIn(field, change_form.fields)
