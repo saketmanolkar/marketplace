@@ -1,13 +1,25 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from threading import Barrier
 from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, connections
 from django.test import TestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
+from django.utils import timezone
+
+from auctions.models import Auction
 
 from .models import Category, CategoryName, ListingType, Product, ProductUnit
 from .services import save_product_with_stock
+
+
+def upcoming_auction():
+    start = timezone.now() + timedelta(days=1)
+    return Auction(
+        starting_price=100, reserve_price=150, minimum_increment=5,
+        start_time=start, end_time=start + timedelta(hours=2),
+    )
 
 
 def new_listing():
@@ -26,10 +38,11 @@ class InventoryTests(TestCase):
             with self.subTest(value=value), self.assertRaises(ValidationError):
                 save_product_with_stock(product, value)
         product.listing_type = ListingType.AUCTION
+        product.price = None
         with self.assertRaises(ValidationError):
-            save_product_with_stock(product, 2)
+            save_product_with_stock(product, 2, auction=upcoming_auction())
         self.assertFalse(Product.objects.exists())
-        save_product_with_stock(product, 1)
+        save_product_with_stock(product, 1, auction=upcoming_auction())
         with self.assertRaises(ValidationError):
             save_product_with_stock(product, 1)
         self.assertEqual(product.units.count(), 1)
@@ -73,8 +86,12 @@ class ConcurrentStockTests(TransactionTestCase):
             try:
                 product = Product.objects.get(pk=self.product.pk)
                 product.listing_type = kind
+                auction = None
+                if kind == ListingType.AUCTION:
+                    product.price = None
+                    auction = upcoming_auction()
                 ready.wait()
-                save_product_with_stock(product, quantity)
+                save_product_with_stock(product, quantity, auction=auction)
                 return True
             except ValidationError:
                 return False
@@ -99,3 +116,4 @@ class ConcurrentStockTests(TransactionTestCase):
         expected_type = ListingType.FIXED_PRICE if restocked else ListingType.AUCTION
         self.assertEqual(self.product.listing_type, expected_type)
         self.assertEqual(self.product.units.count(), 2 if restocked else 1)
+        self.assertEqual(Auction.objects.count(), int(converted))

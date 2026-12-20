@@ -1,7 +1,9 @@
 from django import forms
 from django.core.exceptions import ValidationError
 
-from .models import ListingType, Product
+from auctions.models import CONFIG_FIELDS, Auction
+
+from .models import AUCTION_TYPES, ListingType, Product
 from .services import stock_limit, validate_stock
 
 
@@ -13,7 +15,23 @@ class StockQuantityField(forms.IntegerField):
         return super().to_python(value)
 
 
+def auction_time():
+    # Django interprets the browser's local date and time in the active Django timezone.
+    return forms.DateTimeField(
+        required=False,
+        widget=forms.DateTimeInput(
+            format="%Y-%m-%dT%H:%M:%S", attrs={"type": "datetime-local", "step": 1}
+        ),
+        help_text="Enter the date and time in UTC.",
+    )
+
+
 class ProductAdminForm(forms.ModelForm):
+    starting_price = Auction._meta.get_field("starting_price").formfield(required=False)
+    reserve_price = Auction._meta.get_field("reserve_price").formfield(required=False)
+    minimum_increment = Auction._meta.get_field("minimum_increment").formfield(required=False)
+    start_time = auction_time()
+    end_time = auction_time()
     initial_quantity = StockQuantityField(
         min_value=1, max_value=stock_limit(), initial=1,
         help_text="Number of unsold units to create. Auctions always start with one.",
@@ -32,6 +50,8 @@ class ProductAdminForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.auction = None
+        self.existing = None
         if self.instance._state.adding:
             self.fields.pop("add_stock")
             # Disabled inputs are omitted by browsers. Default an omitted quantity to one.
@@ -39,11 +59,65 @@ class ProductAdminForm(forms.ModelForm):
                 self.data = self.data.copy()
                 self.data["initial_quantity"] = "1"
         else:
+            if self.instance.listing_type in AUCTION_TYPES:
+                self.existing = self.instance.ongoing_auction()
+                if self.existing:
+                    for field in CONFIG_FIELDS:
+                        self.initial[field] = getattr(self.existing, field)
+                        self.fields[field].disabled = not self.existing.configurable
+                else:
+                    # Let staff edit the product without scheduling another round.
+                    self.fields["starting_price"].widget.attrs["data-optional-round"] = "true"
+                    self.fields["starting_price"].help_text = (
+                        "Leave all auction fields blank to keep the previous round closed."
+                    )
             self.fields.pop("initial_quantity")
             if self.instance.listing_type != ListingType.FIXED_PRICE or (
                 self._meta.fields is not None and "add_stock" not in self._meta.fields
             ):
                 self.fields.pop("add_stock")
+
+    def clean_auction(self, data):
+        kind = data.get("listing_type")
+        if kind not in AUCTION_TYPES:
+            if any(data.get(field) is not None for field in CONFIG_FIELDS):
+                raise ValidationError("Fixed-price products cannot have auction terms.")
+            return
+        if kind == ListingType.AUCTION:
+            data["price"] = None
+        if self.existing and not self.existing.configurable:
+            if any(field in self.data for field in CONFIG_FIELDS):
+                raise ValidationError("This auction is locked.")
+            return
+
+        # A completed auction stays in history. Only start another round on explicit input.
+        if not self.instance._state.adding and self.instance.listing_type in AUCTION_TYPES:
+            if self.existing and not any(field in self.data for field in CONFIG_FIELDS):
+                return
+            if not self.existing and not any(data.get(field) is not None for field in CONFIG_FIELDS):
+                return
+        for field in CONFIG_FIELDS:
+            if data.get(field) is None and field not in self.errors:
+                self.add_error(field, "This field is required for an auction.")
+        if any(field in self.errors for field in CONFIG_FIELDS):
+            return
+        if not self.instance._state.adding and self.instance.units.filter(sold=True).exists():
+            raise ValidationError("A sold instrument cannot be auctioned.")
+
+        auction = self.existing or Auction()
+        if self.existing and not any(field in self.changed_data for field in CONFIG_FIELDS):
+            return
+        for field in CONFIG_FIELDS:
+            setattr(auction, field, data[field])
+        auction.current_price = auction.starting_price
+        # A new product has no unit yet. The service validates the relationship after saving it.
+        try:
+            auction.full_clean(exclude=["product_unit"], validate_constraints=False)
+        except ValidationError as error:
+            for field, messages in error.message_dict.items():
+                self.add_error(field if field in CONFIG_FIELDS else None, messages)
+        else:
+            self.auction = auction
 
     def clean(self):
         data = super().clean()
@@ -53,15 +127,16 @@ class ProductAdminForm(forms.ModelForm):
                 raise ValidationError("This inventory input is unavailable for this listing.")
 
         field = "initial_quantity" if creating else "add_stock"
-        if field in self.errors or "listing_type" not in data:
+        if "listing_type" not in data:
             return data
-
-        quantity = data.get(field) or 0
-        current = None if creating else self.instance
-        try:
-            validate_stock(quantity, data["listing_type"], current)
-        except ValidationError as error:
-            self.add_error(field if quantity else "listing_type", error)
-        else:
-            self.units_to_create = quantity
+        if field not in self.errors:
+            quantity = data.get(field) or 0
+            current = None if creating else self.instance
+            try:
+                validate_stock(quantity, data["listing_type"], current)
+            except ValidationError as error:
+                self.add_error(field if quantity else "listing_type", error)
+            else:
+                self.units_to_create = quantity
+        self.clean_auction(data)
         return data

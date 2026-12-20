@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
-from django.db import models
+from django.db import models, transaction
 
 
 # Store short codes in the database and use readable labels in forms.
@@ -70,10 +70,12 @@ class Product(models.Model):
 
     # Instruments have different specifications. Each listing starts with its own {}.
     specifications = models.JSONField(default=dict, blank=True)
-    # Store exact monetary amounts with two decimal places and a minimum of 0.01.
+    # Only listings with an immediate purchase option have a product price.
     price = models.DecimalField(
         max_digits=12,
         decimal_places=2,
+        null=True,
+        blank=True,
         validators=[MinValueValidator(Decimal("0.01"))],
     )
     # Fixed price is the default for new listings.
@@ -97,10 +99,14 @@ class Product(models.Model):
                 condition=models.Q(name__regex=r"\S"),
                 name="catalogue_product_nonblank_name",
             ),
-            # Reject free listings and negative prices.
+            # Check NULL explicitly because a comparison with SQL NULL is unknown.
             models.CheckConstraint(
-                condition=models.Q(price__gt=0),
-                name="catalogue_product_positive_price",
+                condition=models.Q(listing_type=ListingType.AUCTION, price__isnull=True)
+                | models.Q(
+                    listing_type__in=[ListingType.FIXED_PRICE, ListingType.AUCTION_BUY_NOW],
+                    price__isnull=False, price__gt=0,
+                ),
+                name="catalogue_product_listing_price",
             ),
             # Use the same selling methods as the field choices.
             models.CheckConstraint(
@@ -114,6 +120,13 @@ class Product(models.Model):
             ),
         ]
 
+    def ongoing_auction(self):
+        from auctions.models import ONGOING, Auction
+
+        return Auction.objects.select_related("product_unit__product").filter(
+            product_unit__product_id=self.pk, status__in=ONGOING
+        ).first()
+
     def clean(self):
         super().clean()
         # Report all field errors together in the admin form.
@@ -124,6 +137,21 @@ class Product(models.Model):
         if not isinstance(self.specifications, dict):
             errors["specifications"] = "Specifications must be a JSON object."
 
+        if self.listing_type == ListingType.AUCTION:
+            if self.price is not None:
+                errors["price"] = "Leave the product price empty for an auction."
+        elif self.price is None:
+            errors["price"] = "Enter a purchase price."
+
+        if not self._state.adding:
+            auction = self.ongoing_auction()
+            if auction:
+                previous = auction.product_unit.product
+                if previous.listing_type != self.listing_type:
+                    errors["listing_type"] = "Cannot switch listing type during an ongoing auction."
+                if previous.price != self.price and not auction.configurable:
+                    errors["price"] = "The Buy Now price is locked once the auction starts."
+
         # Block switching a multi-unit listing to an auction. Sold units count too.
         if self.pk is not None and self.listing_type in AUCTION_TYPES:
             units = ProductUnit.objects.filter(product_id=self.pk)
@@ -133,7 +161,10 @@ class Product(models.Model):
         if errors:
             raise ValidationError(errors)
 
+    @transaction.atomic
     def save(self, **kwargs):
+        if not self._state.adding:
+            Product.objects.select_for_update().get(pk=self.pk)
         # Run field validation and clean() before saving. PostgreSQL still enforces
         # the constraints, so Django can skip a separate query for each one.
         self.full_clean(validate_constraints=False)
@@ -171,6 +202,14 @@ class ProductUnit(models.Model):
         if self.product_id is None:
             return
 
+        if not self._state.adding:
+            from auctions.models import ONGOING
+
+            if self.auctions.exclude(product_unit__product_id=self.product_id).exists():
+                raise ValidationError("A unit with auction history cannot change products.")
+            if self.sold and self.auctions.filter(status__in=ONGOING).exists():
+                raise ValidationError({"sold": "This unit still has an ongoing auction."})
+
         # Exclude this unit so it can be edited. Other units count even if sold.
         # Two simultaneous inserts can both pass this check before either is saved.
         other_auction_units = ProductUnit.objects.filter(
@@ -179,7 +218,10 @@ class ProductUnit(models.Model):
         if other_auction_units.exists():
             raise ValidationError({"product": "An auction can have at most one unit."})
 
+    @transaction.atomic
     def save(self, **kwargs):
+        if self.product_id:
+            Product.objects.select_for_update().filter(pk=self.product_id).first()
         # Enforce the auction limit on ordinary saves, including edits to existing units.
         self.full_clean()
         super().save(**kwargs)

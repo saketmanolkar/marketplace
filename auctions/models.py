@@ -1,3 +1,145 @@
-from django.db import models
+from datetime import datetime
+from decimal import Decimal
 
-# Create your models here.
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.validators import MinValueValidator
+from django.db import models, transaction
+from django.utils import timezone
+
+from catalogue.models import AUCTION_TYPES, Product, ProductUnit
+
+
+class AuctionStatus(models.TextChoices):
+    SCHEDULED = "SCHEDULED", "Scheduled"
+    ACTIVE = "ACTIVE", "Active"
+    AWAITING_PAYMENT = "AWAITING_PAYMENT", "Awaiting payment"
+    SOLD = "SOLD", "Sold"
+    UNSOLD = "UNSOLD", "Unsold"
+    CANCELLED = "CANCELLED", "Cancelled"
+
+
+# A winner awaiting payment still has a claim on the instrument.
+ONGOING = (AuctionStatus.SCHEDULED, AuctionStatus.ACTIVE, AuctionStatus.AWAITING_PAYMENT)
+CONFIG_FIELDS = ("starting_price", "reserve_price", "minimum_increment", "start_time", "end_time")
+
+
+class Auction(models.Model):
+    # Preserve earlier attempts when an unsold instrument is auctioned again.
+    product_unit = models.ForeignKey(ProductUnit, on_delete=models.PROTECT, related_name="auctions")
+    starting_price = models.DecimalField(
+        max_digits=12, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))]
+    )
+    reserve_price = models.DecimalField(max_digits=12, decimal_places=2)
+    minimum_increment = models.DecimalField(
+        max_digits=12, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))]
+    )
+    current_price = models.DecimalField(max_digits=12, decimal_places=2, blank=True)
+    start_time = models.DateTimeField()
+    end_time = models.DateTimeField()
+    status = models.CharField(
+        max_length=20, choices=AuctionStatus, default=AuctionStatus.SCHEDULED
+    )
+    winner = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="auctions_won",
+        null=True, blank=True, default=None,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(status__in=AuctionStatus.values), name="auction_valid_status"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(starting_price__gt=0, minimum_increment__gt=0),
+                name="auction_positive_prices",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(reserve_price__gte=models.F("starting_price")),
+                name="auction_reserve_at_least_start",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(current_price__gte=models.F("starting_price")),
+                name="auction_current_at_least_start",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(status=AuctionStatus.SCHEDULED)
+                | models.Q(current_price=models.F("starting_price"), winner__isnull=True),
+                name="auction_scheduled_defaults",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(end_time__gt=models.F("start_time")),
+                name="auction_valid_times",
+            ),
+            # PostgreSQL enforces this even if two requests arrive together.
+            models.UniqueConstraint(
+                fields=["product_unit"], condition=models.Q(status__in=ONGOING),
+                name="auction_one_ongoing_per_unit",
+                violation_error_message="This unit already has an ongoing auction.",
+            ),
+        ]
+
+    @property
+    def configurable(self):
+        return self.status == AuctionStatus.SCHEDULED and self.start_time > timezone.now()
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if self._state.adding:
+            if self.current_price is None:
+                self.current_price = self.starting_price
+            if self.current_price != self.starting_price:
+                errors["current_price"] = "Start at the opening price."
+            if self.winner_id is not None:
+                errors["winner"] = "A new auction cannot have a winner."
+            if self.status != AuctionStatus.SCHEDULED:
+                errors["status"] = "New auctions must be scheduled."
+        else:
+            previous = Auction.objects.get(pk=self.pk)
+            if self.product_unit_id != previous.product_unit_id:
+                errors["product_unit"] = "An auction cannot be moved to another unit."
+            if not previous.configurable and any(
+                getattr(self, field) != getattr(previous, field) for field in CONFIG_FIELDS
+            ):
+                errors["__all__"] = "Only upcoming scheduled auctions can be edited."
+
+        # Field validation may already have rejected a malformed decimal or date.
+        if all(isinstance(p, Decimal) and p.is_finite() for p in (self.reserve_price, self.starting_price)):
+            if self.reserve_price < self.starting_price:
+                errors["reserve_price"] = "The reserve must be at least the starting price."
+        for field in ("start_time", "end_time"):
+            value = getattr(self, field)
+            if isinstance(value, datetime) and timezone.is_naive(value):
+                errors[field] = "Use a timezone-aware date and time."
+        times = (self.start_time, self.end_time)
+        if all(isinstance(t, datetime) and timezone.is_aware(t) for t in times):
+            if self.end_time <= self.start_time:
+                errors["end_time"] = "End time must be after start time."
+
+        if self.product_unit_id and (self._state.adding or self.status in ONGOING):
+            unit = ProductUnit.objects.select_related("product").filter(pk=self.product_unit_id).first()
+            if unit:
+                if unit.product.listing_type not in AUCTION_TYPES:
+                    errors["product_unit"] = "Choose an auction listing."
+                elif unit.sold or unit.auctions.filter(status=AuctionStatus.SOLD).exists():
+                    errors["product_unit"] = "A sold instrument cannot be auctioned."
+                elif unit.product.units.count() != 1:
+                    errors["product_unit"] = "An auction listing needs exactly one unit."
+        if errors:
+            raise ValidationError(errors)
+
+    @transaction.atomic
+    def save(self, **kwargs):
+        # Use the same lock order as the catalogue service, including direct ORM saves.
+        if self.product_unit_id:
+            Product.objects.select_for_update().filter(units__pk=self.product_unit_id).first()
+        if not self._state.adding:
+            Auction.objects.select_for_update().get(pk=self.pk)
+        self.full_clean()
+        super().save(**kwargs)
+
+    def __str__(self):
+        return f"{self.product_unit} – {self.get_status_display()}"

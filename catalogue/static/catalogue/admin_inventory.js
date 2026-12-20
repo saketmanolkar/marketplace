@@ -3,10 +3,29 @@ document.addEventListener("DOMContentLoaded", () => {
     const type = document.getElementById("id_listing_type");
     const initial = document.getElementById("id_initial_quantity");
     const stock = document.getElementById("id_add_stock");
+    const price = document.getElementById("id_price");
+    const label = document.querySelector('label[for="id_price"]');
+    const terms = document.querySelector("fieldset.auction-terms");
     if (!type) return;
 
+    // Preserve server-side locks on auctions that have already started.
+    const editable = terms ? terms.querySelectorAll("input:not(:disabled)") : [];
     function updateInventory() {
         const auction = type.value !== "FIXED_PRICE";
+        if (terms) {
+            terms.hidden = !auction;
+            for (const input of editable) {
+                input.disabled = !auction;
+                input.required = auction && !terms.querySelector("[data-optional-round]");
+            }
+        }
+        if (price) {
+            const hide = type.value === "AUCTION";
+            price.closest(".form-row").hidden = hide;
+            price.disabled = hide;
+            price.required = !hide;
+            label.textContent = type.value === "AUCTION_BUY_NOW" ? "Buy Now price:" : "Price:";
+        }
         if (initial) {
             initial.disabled = auction;
             if (auction) initial.value = "1";

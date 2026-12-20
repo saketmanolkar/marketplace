@@ -3,6 +3,8 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Count, Q
 from django.shortcuts import redirect
 
+from auctions.models import CONFIG_FIELDS
+
 from .forms import ProductAdminForm
 from .models import Category, ListingType, Product, ProductUnit
 from .services import save_product_with_stock
@@ -59,9 +61,17 @@ class ProductAdmin(admin.ModelAdmin):
                 and request.user.has_perm("catalogue.add_productunit")
             ):
                 inventory.append("add_stock")
+        # View-only staff inspect auction records through the separate Auction admin.
+        terms = []
+        if obj is None or self.has_change_permission(request, obj):
+            terms.append(("Auction configuration", {
+                "fields": CONFIG_FIELDS,
+                "classes": ("auction-terms",),
+            }))
         return (
             ("Product information", {"fields": ("category", "name", "description", "specifications")}),
-            ("Pricing and listing information", {"fields": ("price", "listing_type")}),
+            ("Pricing and listing information", {"fields": ("listing_type", "price")}),
+            *terms,
             ("Product image", {"fields": ("image",)}),
             ("Inventory management", {"fields": inventory}),
             ("Timestamps", {"fields": ("created_at", "updated_at")}),
@@ -70,7 +80,11 @@ class ProductAdmin(admin.ModelAdmin):
     def save_model(self, request, obj, form, change):
         if form.units_to_create and not request.user.has_perm("catalogue.add_productunit"):
             raise PermissionDenied
-        save_product_with_stock(obj, form.units_to_create)
+        if form.auction:
+            permission = "add" if form.auction._state.adding else "change"
+            if not request.user.has_perm(f"auctions.{permission}_auction"):
+                raise PermissionDenied
+        save_product_with_stock(obj, form.units_to_create, auction=form.auction)
 
     def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
         try:

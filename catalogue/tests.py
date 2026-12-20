@@ -101,7 +101,8 @@ class ProductTests(TestCase):
     def test_each_auction_type_allows_edits_but_only_one_unit_even_after_sale(self):
         for kind in (ListingType.AUCTION, ListingType.AUCTION_BUY_NOW):
             with self.subTest(kind=kind):
-                product = self.make_product(listing_type=kind)
+                price = None if kind == ListingType.AUCTION else "8500.00"
+                product = self.make_product(listing_type=kind, price=price)
                 unit = ProductUnit.objects.create(product=product)
                 with self.assertRaises(ValidationError):
                     ProductUnit.objects.create(product=product)
@@ -119,6 +120,8 @@ class ProductTests(TestCase):
         for kind in (ListingType.AUCTION, ListingType.AUCTION_BUY_NOW):
             with self.subTest(kind=kind):
                 product.listing_type = kind
+                if kind == ListingType.AUCTION:
+                    product.price = None
                 with self.assertRaises(ValidationError) as error:
                     product.save()
                 self.assertIn("listing_type", error.exception.message_dict)

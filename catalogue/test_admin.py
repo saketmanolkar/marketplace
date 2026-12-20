@@ -1,4 +1,5 @@
 from base64 import b64decode
+from datetime import timedelta
 from tempfile import TemporaryDirectory
 
 from django.contrib import admin
@@ -7,6 +8,9 @@ from django.contrib.auth.models import Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
+
+from auctions.models import Auction, AuctionStatus
 
 from .models import Category, CategoryName, ListingType, Product, ProductUnit
 from .services import stock_limit
@@ -31,6 +35,12 @@ class CatalogueAdminTests(TestCase):
         self.enterContext(self.settings(MEDIA_ROOT=media.name))
         self.products_url = reverse("admin:catalogue_product_changelist")
         self.add_url = reverse("admin:catalogue_product_add")
+        start = timezone.now().replace(microsecond=0) + timedelta(days=1)
+        self.terms = {
+            "starting_price": "100", "reserve_price": "250", "minimum_increment": "10",
+            "start_time": start.strftime("%Y-%m-%dT%H:%M:%S"),
+            "end_time": (start + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%S"),
+        }
 
     def submit(self, product=None, **changes):
         # Exercise a real image upload on creation. Edits keep the same image.
@@ -39,7 +49,7 @@ class CatalogueAdminTests(TestCase):
             "category": self.category.pk,
             "description": "Six strings",
             "specifications": '{"strings": 6}',
-            "price": str(product.price) if product else "8500.00",
+            "price": str(product.price) if product and product.price else "8500.00",
             "listing_type": product.listing_type if product else ListingType.FIXED_PRICE,
         }
         if "_continue" not in changes:
@@ -60,7 +70,7 @@ class CatalogueAdminTests(TestCase):
             category=category or self.category,
             name=name,
             description="Demo",
-            price="500.00",
+            price=None if listing_type == ListingType.AUCTION else "500.00",
             listing_type=listing_type,
             image="products/instrument.jpg",
         )
@@ -129,6 +139,7 @@ class CatalogueAdminTests(TestCase):
         self.assertRedirects(self.submit(), self.products_url)
         product = Product.objects.get()
         self.assertEqual(product.available_units, 1)
+        self.assertFalse(Auction.objects.exists())
         page = self.client.get(reverse("admin:catalogue_product_change", args=[product.pk]))
         form = page.context["adminform"].form
         self.assertEqual(form["add_stock"].value(), 0)
@@ -279,17 +290,25 @@ class CatalogueAdminTests(TestCase):
     def test_auction_creation_edits_and_forged_stock(self):
         for kind in (ListingType.AUCTION, ListingType.AUCTION_BUY_NOW):
             with self.subTest(kind=kind):
-                invalid = self.submit(listing_type=kind, initial_quantity=2)
+                invalid = self.submit(listing_type=kind, initial_quantity=2, **self.terms)
                 self.assertIn("initial_quantity", invalid.context["adminform"].form.errors)
                 self.assertFalse(Product.objects.filter(listing_type=kind).exists())
-                self.assertRedirects(self.submit(listing_type=kind), self.products_url)
+                self.assertRedirects(self.submit(listing_type=kind, **self.terms), self.products_url)
                 product = Product.objects.get(listing_type=kind)
+                self.assertEqual(product.price, None if kind == ListingType.AUCTION else 8500)
                 unit = product.units.get()
+                auction = unit.auctions.get()
+                self.assertEqual(auction.current_price, 100)
+                self.assertIsNone(auction.winner)
+                self.assertEqual(auction.status, AuctionStatus.SCHEDULED)
                 self.assertFalse(unit.sold)
                 edit = reverse("admin:catalogue_product_change", args=[product.pk])
                 fields = self.client.get(edit).context["adminform"].form.fields
                 self.assertNotIn("initial_quantity", fields)
                 self.assertNotIn("add_stock", fields)
+                self.assertRedirects(self.submit(product, name="Edited"), self.products_url)
+                auction.status = AuctionStatus.SOLD
+                auction.save()
                 unit.sold = True
                 unit.save()
                 self.assertRedirects(self.submit(product, name="Edited"), self.products_url)
@@ -310,12 +329,119 @@ class CatalogueAdminTests(TestCase):
         for kind in (ListingType.AUCTION, ListingType.AUCTION_BUY_NOW):
             response = self.submit(product, listing_type=kind, add_stock=1)
             self.assertIn("add_stock", response.context["adminform"].form.errors)
-        self.assertRedirects(self.submit(product, listing_type=ListingType.AUCTION), self.products_url)
+        sold = self.submit(product, listing_type=ListingType.AUCTION, **self.terms)
+        self.assertContains(sold, "A sold instrument cannot be auctioned.")
+        unit.sold = False
+        unit.save()
+        response = self.submit(product, listing_type=ListingType.AUCTION, **self.terms)
+        self.assertRedirects(response, self.products_url)
         product.refresh_from_db()
         self.assertEqual(product.units.get().pk, unit.pk)
+        self.assertContains(self.submit(product, listing_type=ListingType.FIXED_PRICE),
+                            "Cannot switch listing type")
+        auction = unit.auctions.get()
+        auction.status = AuctionStatus.CANCELLED
+        auction.save()
         self.assertRedirects(self.submit(product, listing_type=ListingType.FIXED_PRICE), self.products_url)
         product.refresh_from_db()
         self.assertRedirects(self.submit(product, add_stock=1), self.products_url)
         page = self.submit(product, listing_type=ListingType.AUCTION)
         self.assertContains(page, "An auction can have at most one unit.")
         self.assertEqual(product.units.count(), 2)
+
+    def test_admin_rejects_missing_or_invalid_auction_configuration(self):
+        for changes, field in (
+            ({"starting_price": ""}, "starting_price"),
+            ({"starting_price": "0"}, "starting_price"),
+            ({"reserve_price": "99"}, "reserve_price"),
+            ({"minimum_increment": "-1"}, "minimum_increment"),
+            ({"start_time": "invalid"}, "start_time"),
+            ({"end_time": self.terms["start_time"]}, "end_time"),
+        ):
+            with self.subTest(field=field):
+                response = self.submit(listing_type=ListingType.AUCTION, **{**self.terms, **changes})
+                self.assertIn(field, response.context["adminform"].form.errors)
+        for kind in (ListingType.FIXED_PRICE, ListingType.AUCTION_BUY_NOW):
+            data = self.terms if kind == ListingType.AUCTION_BUY_NOW else {}
+            response = self.submit(listing_type=kind, price="", **data)
+            self.assertIn("price", response.context["adminform"].form.errors)
+        self.assertContains(self.submit(**self.terms), "Fixed-price products cannot have auction terms.")
+        self.assertFalse(Product.objects.exists())
+        self.assertFalse(ProductUnit.objects.exists())
+        self.assertFalse(Auction.objects.exists())
+
+    def test_admin_edits_scheduled_terms_and_locks_active_auction(self):
+        kind = ListingType.AUCTION_BUY_NOW
+        self.assertRedirects(self.submit(listing_type=kind, **self.terms), self.products_url)
+        product = Product.objects.get()
+        auction = Auction.objects.get()
+        url = reverse("admin:catalogue_product_change", args=[product.pk])
+        page = self.client.get(url)
+        self.assertContains(page, 'type="datetime-local"')
+        self.assertContains(page, self.terms["start_time"])
+        changes = {**self.terms, "starting_price": "200", "minimum_increment": "15"}
+        self.assertRedirects(self.submit(product, **changes), self.products_url)
+        auction.refresh_from_db()
+        self.assertEqual(auction.starting_price, 200)
+        self.assertEqual(auction.current_price, 200)
+        self.assertEqual(auction.minimum_increment, 15)
+        self.assertEqual(Auction.objects.count(), 1)
+        auction.status = AuctionStatus.ACTIVE
+        auction.save()
+        self.assertTrue(self.client.get(url).context["adminform"].form.fields["start_time"].disabled)
+        self.assertContains(self.submit(product, **self.terms), "This auction is locked.")
+        self.assertContains(self.submit(product, price=600), "Buy Now price is locked")
+        self.assertRedirects(self.submit(product, name="Edited"), self.products_url)
+        auction.refresh_from_db()
+        self.assertEqual(auction.starting_price, 200)
+        self.assertEqual(auction.status, AuctionStatus.ACTIVE)
+
+    def test_historical_auctions_are_visible_and_read_only(self):
+        self.assertRedirects(self.submit(listing_type=ListingType.AUCTION, **self.terms), self.products_url)
+        product = Product.objects.get()
+        auction = Auction.objects.get()
+        auction.status = AuctionStatus.UNSOLD
+        auction.save()
+        self.assertRedirects(self.submit(product, **self.terms), self.products_url)
+        self.assertEqual(product.units.get().auctions.count(), 2)
+        page = self.client.get(reverse("admin:auctions_auction_changelist"))
+        self.assertContains(page, "Unsold")
+        self.assertContains(page, "Scheduled")
+        for action in ("add", "change", "delete"):
+            args = [] if action == "add" else [auction.pk]
+            url = reverse(f"admin:auctions_auction_{action}", args=args)
+            if action == "change":
+                self.assertEqual(self.client.get(url).status_code, 200)
+            self.assertEqual(self.client.post(url, {}).status_code, 403)
+
+    def test_product_permissions_do_not_grant_auction_management(self):
+        staff = get_user_model().objects.create_user(
+            email="clerk@example.com", first_name="Lee", last_name="Smith", is_staff=True
+        )
+        staff.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="catalogue",
+            codename__in=["add_product", "change_product", "add_productunit"],
+        ))
+        self.client.force_login(staff)
+        kind = ListingType.AUCTION
+        self.assertEqual(self.submit(listing_type=kind, **self.terms).status_code, 403)
+        self.assertFalse(Product.objects.exists())
+        staff.user_permissions.add(Permission.objects.get(codename="add_auction"))
+        self.assertRedirects(self.submit(listing_type=kind, **self.terms), self.products_url)
+        product = Product.objects.get()
+        changed = {**self.terms, "starting_price": "123"}
+        self.assertEqual(self.submit(product, **changed).status_code, 403)
+        self.assertEqual(Auction.objects.get().starting_price, 100)
+
+    def test_read_only_staff_can_view_the_product_without_auction_controls(self):
+        self.assertRedirects(self.submit(listing_type=ListingType.AUCTION, **self.terms), self.products_url)
+        staff = get_user_model().objects.create_user(
+            email="reader@example.com", first_name="Lee", last_name="Smith", is_staff=True
+        )
+        staff.user_permissions.add(Permission.objects.get(codename="view_product"))
+        self.client.force_login(staff)
+        url = reverse("admin:catalogue_product_change", args=[Product.objects.get().pk])
+        page = self.client.get(url)
+        self.assertContains(page, "Yamaha F310")
+        self.assertNotContains(page, 'name="reserve_price"')
+        self.assertEqual(self.client.post(url, self.terms).status_code, 403)

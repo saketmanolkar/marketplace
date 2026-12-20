@@ -2,6 +2,8 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 
+from auctions.models import CONFIG_FIELDS
+
 from .models import AUCTION_TYPES, ListingType, Product, ProductUnit
 
 
@@ -34,8 +36,8 @@ def validate_stock(quantity, listing_type, current):
 
 
 @transaction.atomic
-def save_product_with_stock(product, quantity):
-    """Save one listing and append new units in the same database transaction."""
+def save_product_with_stock(product, quantity, *, auction=None):
+    """Save the listing, physical inventory and any auction terms together."""
     current = None
     if not product._state.adding:
         # Serialize stock additions and listing conversions on the same product.
@@ -43,6 +45,12 @@ def save_product_with_stock(product, quantity):
 
     # bulk_create skips ProductUnit.clean(), so check the rules under the lock.
     validate_stock(quantity, product.listing_type, current)
+    if product.listing_type in AUCTION_TYPES:
+        if auction is None and (current is None or current.listing_type not in AUCTION_TYPES):
+            raise ValidationError("Enter the auction configuration.")
+    elif auction is not None:
+        raise ValidationError("A fixed-price listing cannot have an auction.")
+
     # Product.save rechecks the existing unit count on conversion to an auction.
     product.save(force_insert=current is None)
     if quantity:
@@ -50,3 +58,21 @@ def save_product_with_stock(product, quantity):
             [ProductUnit(product=product, sold=False) for _ in range(quantity)],
             batch_size=250,
         )
+
+    if auction is not None:
+        # A new round uses the existing instrument, including after an unsuccessful sale.
+        unit = product.units.select_for_update().first()
+        if not unit:
+            raise ValidationError("An auction requires a physical unit.")
+        if auction._state.adding:
+            auction.product_unit = unit
+        else:
+            # Read the latest lifecycle state under lock before applying form values.
+            current_auction = unit.auctions.select_for_update().filter(pk=auction.pk).first()
+            if not current_auction or not current_auction.configurable:
+                raise ValidationError("The auction is no longer editable.")
+            for field in CONFIG_FIELDS:
+                setattr(current_auction, field, getattr(auction, field))
+            auction = current_auction
+            auction.current_price = auction.starting_price
+        auction.save()
