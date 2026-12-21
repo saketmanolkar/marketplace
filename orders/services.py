@@ -60,10 +60,22 @@ def _check_quantity(quantity):
         raise ValidationError("Enter a positive whole quantity.", code="invalid_quantity")
 
 
-def _available_units():
+def available_units_for_sale():
+    """Share the same stock queryset between public browsing and locked checkout."""
     # A manual stock correction must never put a paid instrument back on sale.
     return ProductUnit.objects.available().exclude(
         order_items__order__payment_status=PaymentStatus.PAID
+    )
+
+
+def buy_now_is_open(product, auction, now):
+    """Check the hybrid purchase window and price ceiling independently of stock."""
+    return (
+        product.listing_type == ListingType.AUCTION_BUY_NOW
+        and auction is not None
+        and auction.status == AuctionStatus.ACTIVE
+        and auction.start_time <= now < auction.end_time
+        and auction.current_price < product.price
     )
 
 
@@ -75,12 +87,7 @@ def _check_listing(product, quantity, available, auction, now):
     if product.listing_type == ListingType.AUCTION_BUY_NOW:
         if quantity != 1:
             raise ValidationError("Buy Now allows one instrument.", code="buy_now_quantity")
-        if (
-            not auction
-            or auction.status != AuctionStatus.ACTIVE
-            or not auction.start_time <= now < auction.end_time
-            or auction.current_price >= product.price
-        ):
+        if not buy_now_is_open(product, auction, now):
             raise ValidationError("Buy Now is unavailable.", code="buy_now_unavailable")
     if available < quantity:
         raise ValidationError("Insufficient available stock.", code="insufficient_stock")
@@ -104,7 +111,7 @@ def _save_item(cart, product_id, quantity, item=None):
     auction = None
     if product.listing_type == ListingType.AUCTION_BUY_NOW:
         auction = product.ongoing_auction()
-    available = _available_units().filter(product=product).count()
+    available = available_units_for_sale().filter(product=product).count()
     _check_listing(product, quantity, available, auction, timezone.now())
     if item is None:
         item = CartItem(cart=cart, product=product)
@@ -156,7 +163,7 @@ def get_cart_summary(*, user):
     ids = [item.product_id for item in items]
     # Fetch counts and rounds in batches instead of querying once per cart line.
     stock = dict(
-        _available_units()
+        available_units_for_sale()
         .filter(product_id__in=ids)
         .values_list("product_id")
         .annotate(count=Count("pk"))
@@ -227,7 +234,8 @@ def _cart_purchases(items):
         _check_quantity(item.quantity)
         product = products[item.product_id]
         selected = list(
-            _available_units().select_for_update().filter(product=product).order_by("pk")[:item.quantity]
+            available_units_for_sale().select_for_update()
+            .filter(product=product).order_by("pk")[:item.quantity]
         )
         units[product.pk] = selected
         if product.listing_type == ListingType.AUCTION_BUY_NOW:

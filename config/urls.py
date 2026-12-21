@@ -25,6 +25,7 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     # Keep the account endpoints together, separate from Django Admin.
     path('api/auth/', include('users.urls')),
+    path('api/', include('catalogue.urls')),
 ]
 
 # During development, serve files from MEDIA_ROOT at URLs starting with MEDIA_URL.
