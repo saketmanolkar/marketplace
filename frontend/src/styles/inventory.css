@@ -13,6 +13,10 @@
 .inventory button:hover { border-color: var(--accent); }
 .inventory .inv-primary { background: var(--orange); border-color: transparent; padding: 12px 20px; font-size: 16px; }
 .inventory button:disabled { opacity: .6; }
+.inventory .inv-danger { color: #ac2828; border-color: #e6b8b8; }
+.inventory .inv-danger:hover:not(:disabled) { background: #ac2828; color: white; }
+.inventory dialog { margin: auto; width: min(440px, 92vw); padding: 0; border: 0; border-radius: var(--radius); color: var(--ink); }
+.inventory dialog::backdrop { background: rgb(17 24 39 / 55%); }
 .inv-list, .inv-box { background: white; border-radius: var(--radius); border: 1px solid var(--line); }
 .inv-tools, .inv-list > p { padding: 18px 22px; }
 .inv-row { display: grid; grid-template-columns: 66px 1fr 150px auto; gap: 18px; align-items: center; padding: 16px 22px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }

@@ -7,12 +7,12 @@ from django.db.models import Count, Q
 from django.shortcuts import redirect
 
 # Keep the admin fieldset in sync with the terms accepted by the auction service.
-from auctions.models import CONFIG_FIELDS
+from auctions.models import CONFIG_FIELDS, Auction
 
 # The form validates input and the service saves the related records in one transaction.
 from .forms import ProductAdminForm
 from .models import AUCTION_TYPES, Category, ListingType, Product, ProductUnit
-from .services import save_product_with_stock
+from .services import delete_products, deletion_blocker, save_product_with_stock
 
 
 @admin.register(Category)
@@ -49,6 +49,45 @@ class ProductAdmin(admin.ModelAdmin):
     search_fields = ("name",)
     list_select_related = ("category",)
     readonly_fields = ("total_units", "sold_units", "stock", "created_at", "updated_at")
+
+    def has_delete_permission(self, request, obj=None):
+        return super().has_delete_permission(request, obj) and request.user.has_perm(
+            "catalogue.delete_productunit"
+        )
+
+    def get_deleted_objects(self, objs, request):
+        # Standalone unit/auction deletion stays disabled. Preview the same related
+        # records removed by delete_products, including unbid auction rounds.
+        products = list(objs)
+        ids = [p.pk for p in products]
+        reason = deletion_blocker(request.user, ids)
+        counts = {
+            "Products": len(ids),
+            "Product units": ProductUnit.objects.filter(product_id__in=ids).count(),
+            "Auctions": Auction.objects.filter(product_unit__product_id__in=ids).count(),
+            "Cart items": Product.objects.filter(pk__in=ids, cart_items__isnull=False).count(),
+        }
+        return [str(p) for p in products], counts, set(), [reason] if reason else []
+
+    def delete_model(self, request, obj):
+        delete_products(request.user, [obj.pk])
+
+    def delete_queryset(self, request, queryset):
+        delete_products(request.user, [p.pk for p in queryset])
+
+    def delete_view(self, request, object_id, extra_context=None):
+        try:
+            return super().delete_view(request, object_id, extra_context)
+        except ValidationError as error:
+            self.message_user(request, " ".join(error.messages), messages.ERROR)
+            return redirect(request.path)
+
+    def changelist_view(self, request, extra_context=None):
+        try:
+            return super().changelist_view(request, extra_context)
+        except ValidationError as error:
+            self.message_user(request, " ".join(error.messages), messages.ERROR)
+            return redirect(request.path)
 
     def has_add_permission(self, request):
         # Creating a product always creates at least one physical unit.

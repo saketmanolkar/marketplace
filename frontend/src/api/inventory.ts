@@ -10,6 +10,9 @@ export interface Listing extends Pick<Product, 'id' | 'name' | 'image' | 'listin
   available: number
   sold: number
   auction_status: Auction['status'] | null
+  auction_id: number | null
+  can_reschedule: boolean
+  transition_pending: boolean
   terms: Record<string, string> | null
   locked: boolean
   can_configure: boolean
@@ -20,6 +23,7 @@ export interface Inventory {
   categories: Category[]
   can_create: boolean
   can_edit: boolean
+  can_delete: boolean
   can_stock: boolean
   can_schedule: boolean
   stock_limit: number
@@ -36,6 +40,19 @@ export async function inventory(signal: AbortSignal): Promise<Inventory> {
 export async function saveProduct(body: FormData, id?: number, stock = false) {
   const url: `/api/${string}` = id ? `${path}${id}/${stock ? 'stock/' : ''}` : path
   const response = await sessionRequest(url, id && !stock ? 'PATCH' : 'POST', body)
+  await checkResponse(response)
+}
+
+export async function deleteProduct(id: number) {
+  await checkResponse(await sessionRequest(`${path}${id}/`, 'DELETE'))
+}
+
+export async function reschedule(item: Listing, body: FormData) {
+  body.set('auction_id', String(item.auction_id))
+  await checkResponse(await sessionRequest(`${path}${item.id}/reschedule/`, 'POST', body))
+}
+
+async function checkResponse(response: Response) {
   if (response.ok) return
   if (response.status === 403) throw Error('Check your permissions or sign in again.')
   if (response.status === 404) throw Error('This listing no longer exists. Reload the dashboard.')
@@ -45,5 +62,5 @@ export async function saveProduct(body: FormData, id?: number, stock = false) {
       (/^(__all__|detail|\d+)$/.test(key) ? '' : key.replaceAll('_', ' ') + ' · ') + String(value)
     ).join(' · '))
   }
-  throw Error('Could not save the listing. Please try again.')
+  throw Error('Could not update inventory. Please try again.')
 }

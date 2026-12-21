@@ -1,14 +1,60 @@
 # Read the batch limit from settings and report invalid stock requests to the caller.
 from django.conf import settings
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 # An atomic save rolls back the listing, new units and auction terms together.
 from django.db import transaction
+from django.db.models import Q
+from django.db.models.deletion import ProtectedError
+from django.utils import timezone
 
 # Only copy editable terms so an admin edit cannot replace lifecycle state.
-from auctions.models import CONFIG_FIELDS
+from auctions.models import CONFIG_FIELDS, TIME_FIELDS, Auction, AuctionStatus
 
 # Listing type determines how many physical units the service can create.
 from .models import AUCTION_TYPES, ListingType, Product, ProductUnit
+
+
+def deletion_blocker(user, ids):
+    """Shared by Django's confirmation screen and the locked delete operation."""
+    units = ProductUnit.objects.filter(product_id__in=ids)
+    if units.filter(Q(sold=True) | Q(order_items__isnull=False)).exists():
+        return "Products with sold units or orders cannot be deleted."
+    rounds = Auction.objects.filter(product_unit__product_id__in=ids)
+    if rounds.filter(
+        Q(bids__isnull=False) | Q(winner__isnull=False)
+        | Q(status__in=[AuctionStatus.SOLD, AuctionStatus.AWAITING_PAYMENT])
+    ).exists():
+        return "Products with bids, winners or sales cannot be deleted."
+    if not user.has_perm("auctions.delete_auction") and rounds.exists():
+        return "You need permission to delete the related auctions."
+    return None
+
+
+@transaction.atomic
+def delete_products(user, ids):
+    from orders.models import Cart
+
+    if not user.is_staff or not user.has_perms(["catalogue.delete_product", "catalogue.delete_productunit"]):
+        raise PermissionDenied
+    # Checkout locks carts before listings. Invalidate any pre-deletion cart totals.
+    carts = Cart.objects.filter(items__product_id__in=ids).order_by("pk")
+    cart_ids = list(carts.select_for_update(of=("self",)).values_list("pk", flat=True))
+    products = Product.objects.filter(pk__in=ids).order_by("pk")
+    if len(list(products.select_for_update())) != len(ids):
+        raise ValidationError("A product has already been deleted. Refresh the inventory.")
+    units = ProductUnit.objects.filter(product_id__in=ids)
+    rounds = Auction.objects.filter(product_unit__product_id__in=ids)
+    list(units.order_by("pk").select_for_update().values_list("pk", flat=True))
+    list(rounds.order_by("pk").select_for_update().values_list("pk", flat=True))
+    reason = deletion_blocker(user, ids)
+    if reason:
+        raise ValidationError(reason)
+    try:
+        rounds.delete()
+        products.delete()
+        Cart.objects.filter(pk__in=cart_ids).update(updated_at=timezone.now())
+    except ProtectedError as exc:
+        raise ValidationError("This product has protected records and cannot be deleted.") from exc
 
 
 def stock_limit():
@@ -76,8 +122,15 @@ def save_product_with_stock(product, quantity, *, auction=None):
         else:
             # Read the latest lifecycle state under lock before applying form values.
             current_auction = unit.auctions.select_for_update().filter(pk=auction.pk).first()
-            if not current_auction or not current_auction.configurable:
+            if not current_auction or not current_auction.can_edit_times:
                 raise ValidationError("The auction is no longer editable.")
+            if not current_auction.configurable and any(
+                getattr(current_auction, key) != getattr(auction, key)
+                for key in CONFIG_FIELDS if key not in TIME_FIELDS
+            ):
+                raise ValidationError("Auction prices are locked.")
+            if current_auction.start_time != auction.start_time:
+                current_auction.status = AuctionStatus.SCHEDULED
             for field in CONFIG_FIELDS:
                 setattr(current_auction, field, getattr(auction, field))
             auction = current_auction

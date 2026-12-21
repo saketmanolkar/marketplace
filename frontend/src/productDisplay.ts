@@ -16,7 +16,7 @@ const rupees = new Intl.NumberFormat('en-IN', {
 })
 export const dateTime = new Intl.DateTimeFormat('en-IN', {
   day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
-  timeZoneName: 'short',
+  timeZone: 'Asia/Kolkata', timeZoneName: 'short',
 })
 
 export function price(amount: Money | null) {

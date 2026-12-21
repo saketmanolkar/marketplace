@@ -35,7 +35,7 @@ export function useAuctionPolling(id: number) {
         if (controller.signal.aborted) return
         publish(auction)
         // Overdue rounds retain their stored status until the worker closes them.
-        if (auction.status !== 'ACTIVE' && auction.status !== 'SCHEDULED') return
+        if (!['ACTIVE', 'SCHEDULED', 'AWAITING_PAYMENT'].includes(auction.status)) return
       } catch (error) {
         if (controller.signal.aborted) return
         setFailed(true)

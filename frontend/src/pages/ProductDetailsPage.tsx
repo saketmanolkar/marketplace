@@ -1,6 +1,7 @@
 import { useCallback, type ReactNode } from 'react'
 import { getProductDetails, queryString } from '../api/catalogue'
 import { useRequest } from '../api/useRequest'
+import { useAuctionRefresh } from '../hooks/useAuctionRefresh'
 import { CartControls } from '../components/CartControls'
 import { AuctionPanel } from '../components/AuctionPanel'
 import { CategoryNav } from '../components/CategoryNav'
@@ -62,6 +63,8 @@ function FixedPrice({ product }: { product: ProductDetails }) {
 export function ProductDetailsPage({ id }: { id: number }) {
   const load = useCallback((signal: AbortSignal) => getProductDetails(id, signal), [id])
   const { state, refresh } = useRequest(load)
+  // A relisted product gets a new auction ID. The live panel polls only its own round.
+  useAuctionRefresh(refresh, state.status === 'success' && state.data.auction ? 15000 : null)
 
   if (state.status === 'loading') {
     return <PageShell><p role="status" className="detail-message">Loading product details…</p></PageShell>

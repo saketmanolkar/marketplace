@@ -4,7 +4,7 @@ from django import forms
 from django.core.exceptions import PermissionDenied, ValidationError
 
 # Use the auction model for field precision and the shared list of editable terms.
-from auctions.models import CONFIG_FIELDS, Auction
+from auctions.models import CONFIG_FIELDS, TIME_FIELDS, Auction, AuctionStatus
 
 # Apply the same stock limits and listing rules in the admin and the service.
 from .models import AUCTION_TYPES, ListingType, Product
@@ -19,15 +19,20 @@ class StockQuantityField(forms.IntegerField):
         return super().to_python(value)
 
 
-def auction_time():
+def auction_time(*, required=False):
     # Django interprets the browser's local date and time in the active Django timezone.
     return forms.DateTimeField(
-        required=False,
+        required=required,
         widget=forms.DateTimeInput(
             format="%Y-%m-%dT%H:%M:%S", attrs={"type": "datetime-local", "step": 1}
         ),
-        help_text="Enter the date and time in UTC. New schedules must start in the future.",
+        help_text="India Standard Time (IST, UTC+05:30). New schedules must start in the future.",
     )
+
+
+class ScheduleForm(forms.Form):
+    start_time = auction_time(required=True)
+    end_time = auction_time(required=True)
 
 
 class ProductAdminForm(forms.ModelForm):
@@ -81,9 +86,11 @@ class ProductAdminForm(forms.ModelForm):
             if self.can_configure and self.instance.listing_type in AUCTION_TYPES:
                 self.existing = self.instance.ongoing_auction()
                 if self.existing:
+                    edit_times = self.existing.can_edit_times
                     for field in CONFIG_FIELDS:
                         self.initial[field] = getattr(self.existing, field)
-                        self.fields[field].disabled = not self.existing.configurable
+                        editable = edit_times if field in TIME_FIELDS else self.existing.configurable
+                        self.fields[field].disabled = not editable
                 else:
                     # Let staff edit the product without scheduling another round.
                     self.fields["starting_price"].widget.attrs["data-optional-round"] = "true"
@@ -104,10 +111,9 @@ class ProductAdminForm(forms.ModelForm):
             return
         if kind == ListingType.AUCTION:
             data["price"] = None
-        if self.existing and not self.existing.configurable:
-            if any(field in self.data for field in CONFIG_FIELDS):
+        if self.existing:
+            if any(self.fields[field].disabled and field in self.data for field in CONFIG_FIELDS):
                 raise ValidationError("This auction is locked.")
-            return
 
         # A completed auction stays in history. Only start another round on explicit input.
         if not self.instance._state.adding and self.instance.listing_type in AUCTION_TYPES:
@@ -128,6 +134,8 @@ class ProductAdminForm(forms.ModelForm):
             return
         for field in CONFIG_FIELDS:
             setattr(auction, field, data[field])
+        if self.existing and "start_time" in self.changed_data:
+            auction.status = AuctionStatus.SCHEDULED
         auction.current_price = auction.starting_price
         # A new product has no unit yet. The service validates the relationship after saving it.
         try:

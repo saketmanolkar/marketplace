@@ -3,7 +3,7 @@ import type { Auction, Product } from '../types/catalogue'
 import { Icon } from './Icon'
 import { ListingBadge, ProductImage } from './ProductMedia'
 
-/** Display the server's status and deadline in the visitor's local time zone. */
+/** Display the server's status and deadline in India Standard Time. */
 function AuctionTiming({ auction }: { auction: Auction }) {
   const scheduled = auction.status === 'SCHEDULED' && !auction.is_expired
   const date = scheduled ? auction.start_time : auction.end_time

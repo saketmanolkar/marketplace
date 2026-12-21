@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AuctionError, getWins, payForWin, type Win } from '../api/auctions'
 import { useRequest } from '../api/useRequest'
+import { useAuctionRefresh } from '../hooks/useAuctionRefresh'
 import { useAuth } from '../AuthContext'
 import { CategoryNav } from '../components/CategoryNav'
 import { Header } from '../components/Header'
@@ -32,6 +33,7 @@ function Wins() {
   const load = useCallback((signal: AbortSignal) => getWins(page, signal), [page])
   const { state, retry } = useRequest(load)
   const [busy, setBusy] = useState(false)
+  useAuctionRefresh(retry, !busy && state.status === 'success' ? 5000 : null)
   const [paidId, setPaidId] = useState<number>()
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')

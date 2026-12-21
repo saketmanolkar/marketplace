@@ -16,12 +16,18 @@ export function useRequest<T>(load: (signal: AbortSignal) => Promise<T>) {
     const controller = new AbortController()
     const { signal } = controller
     let busy = false
+    let queued = false
     let hasData = false
 
     async function run() {
       // A countdown and the periodic poll can fire together. Share one request
       // and keep the last good response visible throughout background refreshes.
-      if (busy || signal.aborted) return
+      if (signal.aborted) return
+      if (busy) {
+        // A save may finish during a background poll. Fetch the committed state next.
+        queued = true
+        return
+      }
       busy = true
       if (!hasData) setState({ status: 'loading' })
       try {
@@ -32,7 +38,7 @@ export function useRequest<T>(load: (signal: AbortSignal) => Promise<T>) {
       } catch (error) {
         if (signal.aborted) return
         const httpStatus = error instanceof CatalogueError ? error.status : undefined
-        if (hasData && httpStatus !== 404) {
+        if (hasData && httpStatus !== 404 && httpStatus !== 403 && httpStatus !== 401) {
           setState(previous => previous.status === 'success'
             ? { ...previous, refreshFailed: true }
             : previous)
@@ -42,6 +48,10 @@ export function useRequest<T>(load: (signal: AbortSignal) => Promise<T>) {
         }
       } finally {
         busy = false
+        if (queued) {
+          queued = false
+          void run()
+        }
       }
     }
 

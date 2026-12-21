@@ -26,8 +26,9 @@ class AuctionStatus(models.TextChoices):
 
 # A winner awaiting payment still has a claim on the instrument.
 ONGOING = (AuctionStatus.SCHEDULED, AuctionStatus.ACTIVE, AuctionStatus.AWAITING_PAYMENT)
-# Only these terms can be edited through the product form before a round starts.
-CONFIG_FIELDS = ("starting_price", "reserve_price", "minimum_increment", "start_time", "end_time")
+# After opening, only the schedule of a round without bids can change.
+TIME_FIELDS = ("start_time", "end_time")
+CONFIG_FIELDS = ("starting_price", "reserve_price", "minimum_increment", *TIME_FIELDS)
 
 
 class Auction(models.Model):
@@ -91,6 +92,15 @@ class Auction(models.Model):
     def configurable(self):
         return self.status == AuctionStatus.SCHEDULED and self.start_time > timezone.now()
 
+    @property
+    def can_edit_times(self):
+        now = timezone.now()
+        return (
+            self.status in (AuctionStatus.SCHEDULED, AuctionStatus.ACTIVE)
+            and (self.configurable or self.start_time <= now < self.end_time)
+            and not (self.has_bids if hasattr(self, "has_bids") else self.bids.exists())
+        )
+
     def clean(self):
         super().clean()
         errors = {}
@@ -114,10 +124,12 @@ class Auction(models.Model):
             )
             if self.product_unit_id != previous.product_unit_id:
                 errors["product_unit"] = "An auction cannot be moved to another unit."
-            if not previous.configurable and any(
-                getattr(self, field) != getattr(previous, field) for field in CONFIG_FIELDS
-            ):
-                errors["__all__"] = "Only upcoming scheduled auctions can be edited."
+            changed = {field for field in CONFIG_FIELDS if getattr(self, field) != getattr(previous, field)}
+            if changed and not previous.configurable:
+                if changed.difference(TIME_FIELDS) or not previous.can_edit_times:
+                    errors["__all__"] = "This auction is locked."
+                elif "start_time" in changed and self.status != AuctionStatus.SCHEDULED:
+                    errors["start_time"] = "A rescheduled auction must return to Scheduled."
 
         # Field validation may already have rejected a malformed decimal or date.
         if all(isinstance(p, Decimal) and p.is_finite() for p in (self.reserve_price, self.starting_price)):
@@ -129,10 +141,9 @@ class Auction(models.Model):
                 errors[field] = "Use a timezone-aware date and time."
         times = (self.start_time, self.end_time)
         if all(isinstance(t, datetime) and timezone.is_aware(t) for t in times):
-            # Existing rounds must still be able to advance after their start time.
-            # Closing an existing round must still work after its original start has passed.
+            # Lifecycle transitions and bids must still work after the start.
             if scheduling and self.start_time <= timezone.now():
-                errors["start_time"] = "Choose a start time in the future (UTC)."
+                errors["start_time"] = "Choose a start time in the future."
             if self.end_time <= self.start_time:
                 errors["end_time"] = "End time must be after start time."
 

@@ -1,6 +1,7 @@
 import { useCallback, useRef } from 'react'
 import { getProducts } from '../api/catalogue'
 import { useRequest } from '../api/useRequest'
+import { useAuctionRefresh } from '../hooks/useAuctionRefresh'
 import { Header } from '../components/Header'
 import { CategoryNav } from '../components/CategoryNav'
 import { SortDropdown } from '../components/SortDropdown'
@@ -17,6 +18,7 @@ export function HomePage() {
   const heading = useRef<HTMLHeadingElement>(null)
   const filtered = Boolean(filters.search || filters.category)
   const data = state.status === 'success' ? state.data : null
+  useAuctionRefresh(retry, data ? (data.results.some(p => p.auction) ? 2000 : 15000) : null)
 
   function goToPage(page: number) {
     change({ page })

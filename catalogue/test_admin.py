@@ -80,6 +80,15 @@ class CatalogueAdminTests(TestCase):
             image="products/instrument.jpg",
         )
 
+    def test_delete_product_with_units_and_unbid_round(self):
+        self.submit(listing_type=ListingType.AUCTION, **self.terms)
+        product = Product.objects.get()
+        url = reverse("admin:catalogue_product_delete", args=[product.pk])
+        self.assertRedirects(self.client.post(url, {"post": "yes"}), self.products_url)
+        self.assertFalse(Auction.objects.exists())
+        self.assertFalse(ProductUnit.objects.exists())
+        self.assertFalse(Product.objects.exists())
+
     def test_migrated_categories_are_visible_and_read_only(self):
         self.assertCountEqual(
             Category.objects.values_list("name", flat=True),
