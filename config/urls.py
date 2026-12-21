@@ -19,10 +19,12 @@ from django.conf import settings
 from django.conf.urls.static import static
 # Mount all registered admin screens under one path, including the marketplace apps.
 from django.contrib import admin
-from django.urls import path
+from django.urls import include, path
 
 urlpatterns = [
     path('admin/', admin.site.urls),
+    # Keep the account endpoints together, separate from Django Admin.
+    path('api/auth/', include('users.urls')),
 ]
 
 # During development, serve files from MEDIA_ROOT at URLs starting with MEDIA_URL.

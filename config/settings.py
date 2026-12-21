@@ -69,6 +69,20 @@ ALLOWED_HOSTS = []
 #     'auctions.apps.AuctionsConfig',
 # ]
 # Register orders so Django discovers its models, migrations and admin pages.
+# INSTALLED_APPS = [
+#     'django.contrib.admin',
+#     'django.contrib.auth',
+#     'django.contrib.contenttypes',
+#     'django.contrib.sessions',
+#     'django.contrib.messages',
+#     'django.contrib.staticfiles',
+#     'users.apps.UsersConfig',
+#     # Register the catalogue so Django can find its models and run their migrations.
+#     'catalogue.apps.CatalogueConfig',
+#     'auctions.apps.AuctionsConfig',
+#     'orders.apps.OrdersConfig',
+# ]
+# Include Django REST Framework for the new session-based JSON endpoints.
 INSTALLED_APPS = [
     'django.contrib.admin',
     'django.contrib.auth',
@@ -81,10 +95,32 @@ INSTALLED_APPS = [
     'catalogue.apps.CatalogueConfig',
     'auctions.apps.AuctionsConfig',
     'orders.apps.OrdersConfig',
+    'rest_framework',
 ]
 
 # Resolve authentication and user foreign keys to the marketplace's email-based account.
 AUTH_USER_MODEL = 'users.User'
+
+# Require a Django session by default. Only explicitly public views allow guests.
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': ['rest_framework.authentication.SessionAuthentication'],
+    'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.IsAuthenticated'],
+    # React sends JSON and receives JSON, including validation errors.
+    'DEFAULT_PARSER_CLASSES': ['rest_framework.parsers.JSONParser'],
+    'DEFAULT_RENDERER_CLASSES': ['rest_framework.renderers.JSONRenderer'],
+}
+
+# Store login state in PostgreSQL. JavaScript never needs the session ID.
+SESSION_ENGINE = 'django.contrib.sessions.backends.db'
+SESSION_COOKIE_HTTPONLY = True
+
+# Use same-origin requests, including through a React development proxy.
+SESSION_COOKIE_SAMESITE = 'Lax'
+CSRF_COOKIE_SAMESITE = 'Lax'
+
+# Local debug runs over HTTP. Deployed sites must send both cookies over HTTPS.
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
 
 # Sessions must load before authentication can attach the signed-in user to a request.
 MIDDLEWARE = [
