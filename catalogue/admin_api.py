@@ -21,7 +21,7 @@ from .models import AUCTION_TYPES, Category, ListingType, Product
 from .queries import detail_products
 from .services import delete_products, save_product_with_stock, stock_limit
 
-FIELDS = ("name", "category", "description", "specifications", "price", "listing_type")
+FIELDS = ("name", "category", "description", "specifications", "tags", "price", "listing_type")
 
 
 def require(user, *permissions):
@@ -50,7 +50,7 @@ def product_data(user, product, auction):
             terms[key] = timezone.localtime(getattr(auction, key)).isoformat()
     return {
         "id": product.pk, "name": product.name, "description": product.description,
-        "category": product.category_id, "specifications": product.specifications,
+        "category": product.category_id, "specifications": product.specifications, "tags": product.tags,
         "listing_type": product.listing_type,
         "price": str(product.price) if product.price is not None else None,
         "image": product.image.url if product.image else None,
@@ -86,6 +86,9 @@ def save_listing(request, product=None):
         "specifications": json.dumps(product.specifications),
     }
     values.update({key: data[key] for key in data if key != "image"})
+    # Multipart form fields arrive as JSON text. Preserve unmodified lists on PATCH.
+    if "tags" in values and not isinstance(values["tags"], str):
+        values["tags"] = json.dumps(values["tags"])
     if isinstance(values.get("specifications"), dict):
         values["specifications"] = json.dumps(values["specifications"])
     auction = product.ongoing_auction() if product else None

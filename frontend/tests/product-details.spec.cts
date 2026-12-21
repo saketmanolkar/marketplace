@@ -1,4 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
+import type { LiveAuction } from '../src/api/auctions'
+import type { Cart } from '../src/api/cart'
 import type { AuctionDetails, ProductDetails } from '../src/types/catalogue'
 
 // Only browser requests are intercepted. These scenarios never modify PostgreSQL.
@@ -9,7 +11,7 @@ const product: ProductDetails = {
   id: 42, name: 'Studio keyboard', category, image: null,
   price: '123456.50', listing_type: 'FIXED_PRICE', auction: null, current_bid: null,
   is_available: true, available_quantity: 4, can_purchase: true,
-  description: 'A portable instrument.', created_at: start, updated_at: start,
+  description: 'A portable instrument.', tags: ['portable', 'studio'], created_at: start, updated_at: start,
   specifications: {
     number_of_keys: 61, touch_sensitive: true, built_in_battery: false, colour: null,
     dimensions_mm: { width: 920, depth: 280 }, weight_kg: 4.5, power_watts: 12,
@@ -26,10 +28,50 @@ const auctionProduct: ProductDetails = {
   available_quantity: 1,
 }
 const api = '**/api/products/42/'
+const auctionApi = '**/api/auctions/7/'
+const bidderAlias = 'Bidder 7F3B8A91C2ED0654'
 
-test.beforeEach(async ({ page }) => {
-  await page.route('**/api/categories/', route => route.fulfill({ json: [category] }))
+// Verify India Standard Time even when the browser uses another timezone.
+test.use({ timezoneId: 'America/New_York' })
+
+test.beforeEach(async ({ context }) => {
+  await context.route('**/api/categories/', route => route.fulfill({ json: [category] }))
+  await context.route('**/api/auth/csrf/', route => route.fulfill({
+    headers: { 'X-Authenticated': '0' }, json: { csrf_token: 'test' },
+  }))
 })
+
+async function signInBuyer(page: Page) {
+  await page.route('**/api/auth/csrf/', route => route.fulfill({
+    headers: { 'X-Authenticated': '1' }, json: { csrf_token: 'test' },
+  }))
+  await page.route('**/api/auth/me/', route => route.fulfill({
+    json: { id: 1, role: 'buyer', username: 'Buyer', email: 'buyer@example.com' },
+  }))
+  const empty: Cart = {
+    id: 1, items: [], total_quantity: 0, total_amount: '0.00', can_checkout: false, updated_at: start,
+  }
+  await page.route('**/api/cart/', route => route.fulfill({ json: empty }))
+  return empty
+}
+
+// The initial product response and the one-second live feed are separate requests.
+// Mutate the returned snapshot between polls to simulate worker and bidder updates.
+async function mockAuction(page: Page, serverTime: string, overrides: Partial<LiveAuction> = {}) {
+  const live: LiveAuction = {
+    ...active, product_id: product.id, listing_type: 'AUCTION', current_bid: null,
+    minimum_next_bid: active.starting_price, buy_now_price: null, bid_count: 0,
+    server_time: serverTime, ...overrides,
+  }
+  await page.route(auctionApi, route => route.fulfill({ json: live }))
+  await page.route('**/api/auctions/7/bids/?page=1', route => {
+    const results = live.current_bid ? [{
+      id: 1, bidder: bidderAlias, amount: live.current_bid, created_at: live.server_time,
+    }] : []
+    return route.fulfill({ json: { count: results.length, results, previous: null, next: null } })
+  })
+  return live
+}
 
 async function openProduct(page: Page, data: ProductDetails) {
   await page.route(api, route => route.fulfill({ json: data }))
@@ -82,7 +124,8 @@ test('fixed price, availability, image fallback and recursive specifications', a
   for (const text of ['Fixed Price', '₹1,23,456.50', 'In stock · 4 available', 'Image unavailable']) {
     await expect(main.getByText(text, { exact: true })).toBeVisible()
   }
-  await expect(main.getByRole('button', { name: 'Add to Cart' })).toBeDisabled()
+  await expect(main.getByRole('button', { name: 'Add to Cart' })).toBeEnabled()
+  await expect(main.getByRole('list', { name: 'Product tags' }).getByRole('listitem')).toHaveText(['portable', 'studio'])
   const specs = main.getByRole('region', { name: 'Specifications' })
   for (const text of ['Number of keys', '61', 'Yes', 'No', 'Dimensions (mm)', 'Width', '920',
     'Weight (kg)', '4.5', 'Power (watts)', 'Stand', 'Pedal', 'Adapters', 'USB', 'MIDI']) {
@@ -92,6 +135,35 @@ test('fixed price, availability, image fallback and recursive specifications', a
   await expect(specs).not.toContainText('[object Object]')
   await page.setViewportSize({ width: 320, height: 720 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+  await main.getByRole('button', { name: 'Add to Cart' }).click()
+  await expect(page).toHaveURL('/login')
+})
+
+test('buyer adds available stock to the cart and cannot exceed the listing quantity', async ({ page }) => {
+  const empty = await signInBuyer(page)
+  await page.route('**/api/cart/items/', route => {
+    const request = route.request()
+    expect(request.method()).toBe('POST')
+    expect(request.postDataJSON()).toEqual({ product_id: product.id, quantity: 4 })
+    expect(request.headers()['x-csrftoken']).toBe('test')
+    const cart: Cart = {
+      ...empty, total_quantity: 4, total_amount: '493826.00', can_checkout: true,
+      items: [{
+        id: 2, product, quantity: 4, unit_price: product.price, subtotal: '493826.00',
+        available_quantity: 4, is_available: true, can_purchase: true, unavailability_reason: null,
+      }],
+    }
+    return route.fulfill({ json: cart })
+  })
+  await openProduct(page, product)
+  await expect(page.getByRole('link', { name: 'My Orders' })).toBeVisible()
+  const increase = page.getByRole('button', { name: 'Increase quantity' })
+  for (let i = 1; i < product.available_quantity; i++) await increase.click()
+  await expect(increase).toBeDisabled()
+  const add = page.getByRole('button', { name: 'Add to Cart' })
+  await add.click()
+  await expect(page.getByRole('link', { name: 'Shopping cart, 4 items' })).toBeVisible()
+  await expect(add).toBeDisabled()
 })
 
 test('sold out direct link, empty specifications and broken image', async ({ page }) => {
@@ -104,6 +176,7 @@ test('sold out direct link, empty specifications and broken image', async ({ pag
   await expect(page.getByText('Out of stock · 0 available')).toBeVisible()
   await expect(page.getByText('No specifications available.')).toBeVisible()
   await expect(page.getByText('This product is unavailable for purchase.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Add to Cart' })).toBeDisabled()
 })
 
 test('invalid IDs and unknown routes avoid any product request', async ({ page }) => {
@@ -154,137 +227,190 @@ test('loading, network failure, server error and successful retry', async ({ pag
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(product.name)
 })
 
-test('auction prices, no accepted bids, local time and countdown to a changed deadline', async ({ page }) => {
-  await freeze(page, '2030-05-01T09:59:57Z')
-  let auction = active
-  await page.route(api, route => route.fulfill({ json: { ...auctionProduct, auction } }))
-  await page.goto('/products/42')
+test('auction uses IST and the server clock, then follows a bid and deadline extension', async ({ page }) => {
+  // The buyer's clock is an hour behind the server.
+  await freeze(page, '2030-05-01T08:59:57Z')
+  const live = await mockAuction(page, '2030-05-01T09:59:57Z')
+  await openProduct(page, auctionProduct)
   const info = page.getByRole('region', { name: 'Auction details' })
+  await expect(info.getByText('Open', { exact: true })).toBeVisible()
   await expect(info).toContainText('No bids placed')
   await expect(info).toContainText('₹20,000')
   await expect(info).toContainText('₹125.50')
-  await expect(info.getByText('Open')).toBeVisible()
-  await expect(info.locator('time').first()).toHaveAttribute('datetime', start)
-  await expect(info.locator('time').last()).toHaveAttribute('datetime', end)
-  const localEnd = await page.evaluate(timestamp => new Intl.DateTimeFormat('en-IN', {
-    day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
-    timeZoneName: 'short',
-  }).format(new Date(timestamp)), end)
-  await expect(info.locator('time').last()).toHaveText(localEnd)
-  const clock = page.getByRole('timer')
+  const times = info.locator('dl time')
+  await expect(times.first()).toHaveAttribute('datetime', start)
+  await expect(times.last()).toHaveAttribute('datetime', end)
+  await expect(times.last()).toHaveText(/1 May 2030.*3:30.*pm.*IST/i)
+  const clock = info.getByRole('timer')
   await expect(clock).toContainText('Ends in 00h 00m 03s')
+  await expect(info.getByRole('button', { name: 'Place Bid' })).toBeEnabled()
+  await expect(info.getByLabel('Bid amount')).toHaveAttribute('placeholder', '20000.00')
+  await expect(info.getByText('No bids yet.')).toBeVisible()
+
+  live.server_time = '2030-05-01T09:59:58Z'
+  live.end_time = '2030-05-01T10:02:00Z'
+  live.current_bid = live.current_price = '21000.00'
+  live.bid_count = 1
+  live.minimum_next_bid = '21125.50'
   await page.clock.runFor(1000)
-  await expect(clock).toContainText('02s')
-  auction = { ...active, end_time: '2030-05-01T10:02:00Z' }
-  await page.clock.runFor(2000)
+  await expect(times.last()).toHaveAttribute('datetime', live.end_time)
+  await expect(clock).toContainText('00h 02m 02s')
+  await expect(info.getByLabel('Bid amount')).toHaveAttribute('placeholder', '21125.50')
+  const history = info.getByRole('region', { name: 'Bid history' })
+  await expect(history).toContainText(bidderAlias)
+  await expect(history).toContainText('₹21,000')
+  live.server_time = '2030-05-01T10:00:00Z'
+  await page.clock.fastForward(2000)
   await expect(clock).toContainText('00h 02m 00s')
-  await expect(info.locator('time').last()).toHaveAttribute('datetime', auction.end_time)
-  await expect(info.getByRole('button', { name: 'Place Bid' })).toBeDisabled()
 })
 
-test('scheduled countdown starts a refresh and follows server eligibility', async ({ page }) => {
-  await freeze(page, '2030-04-30T08:59:59Z')
-  let auction: AuctionDetails = { ...active, status: 'SCHEDULED', can_bid: false }
-  await page.route(api, route => route.fulfill({ json: { ...auctionProduct, auction } }))
-  await page.goto('/products/42')
+test('scheduled countdown follows server activation and bidding eligibility', async ({ page }) => {
+  const now = '2030-04-30T08:59:59Z'
+  await freeze(page, now)
+  const scheduled: AuctionDetails = { ...active, status: 'SCHEDULED', can_bid: false }
+  const live = await mockAuction(page, now, scheduled)
+  await openProduct(page, { ...auctionProduct, auction: scheduled })
+  const bid = page.getByRole('button', { name: 'Place Bid' })
   await expect(page.getByRole('timer')).toContainText('Starts in 1d 00h 00m 01s')
   await expect(page.getByText('Scheduled')).toBeVisible()
-  auction = active
+  await expect(bid).toBeDisabled()
+  live.server_time = start
+  live.status = 'ACTIVE'
+  live.can_bid = true
   await page.clock.fastForward(86_401_000)
   await expect(page.getByRole('timer')).toContainText('Ends in 01h 00m 00s')
-  await expect(page.getByText('Active')).toBeVisible()
+  await expect(page.getByText('Active', { exact: true })).toBeVisible()
+  await expect(bid).toBeEnabled()
 })
 
-test('hybrid auction uses server flags, preserves prices and omits private fields', async ({ page }) => {
-  await freeze(page, '2030-05-01T09:05:00Z')
+test('hybrid auction follows live Buy Now and bidding flags and omits private fields', async ({ page }) => {
+  const now = '2030-05-01T09:05:00Z'
+  await freeze(page, now)
   const hybrid = {
     ...auctionProduct, listing_type: 'AUCTION_BUY_NOW', current_bid: '20000.00',
     price: '30000.00', can_purchase: true,
     auction: { ...active, can_buy_now: true, reserve_price: '23456.00', winner: 'Private name' },
     bidder_email: 'hidden@example.com',
     specifications: { features: { reserve_price: '23456.00', bidder: 'Private name' } },
-  }
-  await page.route(api, route => route.fulfill({ json: hybrid }))
-  await page.goto('/products/42')
+  } as const
+  const live = await mockAuction(page, now, {
+    listing_type: hybrid.listing_type, buy_now_price: hybrid.price, can_buy_now: true,
+    current_bid: hybrid.current_bid, bid_count: 1, minimum_next_bid: '20125.50',
+  })
+  await openProduct(page, hybrid)
   const main = page.getByRole('main')
-  await expect(main.getByText('₹20,000')).toHaveCount(2)
+  const buy = main.getByRole('button', { name: 'Buy Now' })
+  const bid = main.getByRole('button', { name: 'Place Bid' })
+  await expect(buy).toBeEnabled()
+  await expect(bid).toBeEnabled()
+  await expect(main.locator('.auction-prices').getByText('₹20,000')).toHaveCount(2)
   await expect(main.getByText('₹30,000')).toBeVisible()
-  await expect(main.getByRole('button', { name: 'Buy Now' })).toBeDisabled()
   await expect(main).not.toContainText(/23456|23,456|Private name|hidden@example/)
-  hybrid.auction.can_buy_now = false
-  hybrid.auction.can_bid = false
-  await page.clock.runFor(10_000)
+
+  live.can_buy_now = false
+  live.server_time = '2030-05-01T09:05:01Z'
+  await page.clock.runFor(1000)
+  await expect(buy).toBeDisabled()
+  await expect(bid).toBeEnabled()
+  live.can_bid = false
+  live.server_time = end
+  live.status = 'AWAITING_PAYMENT'
+  await page.clock.fastForward(1000)
+  await expect(bid).toBeDisabled()
+  await expect(main.getByText('Awaiting payment')).toBeVisible()
   await expect(main.getByText('Unavailable', { exact: true })).toHaveCount(2)
-  await expect(main.getByRole('button')).toHaveCount(0)
   await page.setViewportSize({ width: 320, height: 670 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
 })
 
-test('slow background refreshes do not overlap or replace the page with a spinner', async ({ page }) => {
-  await freeze(page, '2030-05-01T09:05:00Z')
+test('slow live refreshes do not overlap, and retry restores bidding after failure', async ({ page }) => {
+  const now = '2030-05-01T09:05:00Z'
+  await freeze(page, now)
+  await mockAuction(page, now)
   let release!: () => void
   const pending = new Promise<void>(resolve => { release = resolve })
+  await openProduct(page, auctionProduct)
+  const bid = page.getByRole('button', { name: 'Place Bid' })
+  await expect(bid).toBeEnabled()
+  // Count only background requests, after React StrictMode's initial mount.
   let calls = 0
-  let slow = false
-  await page.route(api, async route => {
-    if (slow) {
-      calls++
-      await pending
-      return route.abort()
-    }
-    return route.fulfill({ json: auctionProduct })
+  await page.route(auctionApi, async route => {
+    calls++
+    if (calls !== 1) return route.fallback()
+    await pending
+    return route.abort()
   })
-  await page.goto('/products/42')
-  await expect(page.getByRole('timer')).toBeVisible()
-  slow = true
-  await page.clock.runFor(10_000)
+  await page.clock.runFor(1000)
   await expect.poll(() => calls).toBe(1)
-  await page.clock.runFor(20_000)
+  await page.clock.runFor(2500)
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(product.name)
   await expect(page.getByText('Loading product details…')).toHaveCount(0)
   expect(calls).toBe(1)
   release()
-  await expect(page.getByRole('alert')).toContainText('Auction updates interrupted')
-  slow = false
-  await page.getByRole('button', { name: 'Retry' }).click()
-  await expect(page.getByRole('alert')).toHaveCount(0)
+  const alert = page.getByRole('alert')
+  await expect(alert).toContainText('Live auction updates interrupted')
+  await expect(bid).toBeDisabled()
+  await alert.getByRole('button', { name: 'Retry' }).click()
+  await expect(alert).toHaveCount(0)
+  await expect(bid).toBeEnabled()
+  expect(calls).toBe(2)
 })
 
-test('fixed and terminal listings remain visible without polling', async ({ page }) => {
-  await freeze(page, '2030-05-02T09:00:00Z')
-  let current = product
+test('fixed and closed listings stop live polling while awaiting payment follows a sale', async ({ page }) => {
+  const now = '2030-05-02T09:00:00Z'
+  await freeze(page, now)
+  const live = await mockAuction(page, now, { can_bid: false })
   let requests = 0
-  await page.route(api, route => {
-    requests++
-    return route.fulfill({ json: current })
+  let products = 0
+  page.on('request', req => {
+    const path = new URL(req.url()).pathname
+    if (path === '/api/auctions/7/') requests++
+    if (path === '/api/products/42/') products++
   })
-  for (const status of ['FIXED_PRICE', 'SOLD', 'UNSOLD', 'AWAITING_PAYMENT', 'CANCELLED'] as const) {
-    if (status !== 'FIXED_PRICE') {
-      current = {
-        ...auctionProduct, auction: { ...active, status, can_bid: false },
-        is_available: false, available_quantity: 0,
-      }
-    }
-    await page.goto('/products/42')
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText(product.name)
+  await openProduct(page, product)
+  const initial = products
+  await page.clock.fastForward(30_000)
+  expect(products).toBe(initial)
+  expect(requests).toBe(0)
+
+  for (const status of ['SOLD', 'UNSOLD', 'CANCELLED', 'AWAITING_PAYMENT'] as const) {
+    live.status = status
     const before = requests
+    await openProduct(page, {
+      ...auctionProduct, auction: { ...active, status, can_bid: false },
+      is_available: false, available_quantity: 0,
+    })
+    const label = page.locator('.auction-status')
+    await expect(label).toHaveText(status.toLowerCase().replace('_', ' '), { ignoreCase: true })
     await expect(page.getByRole('timer')).toHaveCount(0)
-    if (status !== 'FIXED_PRICE') {
-      await expect(page.locator('.auction-status')).toHaveText(status.toLowerCase().replace('_', ' '), { ignoreCase: true })
-      await expect(page.getByRole('main').getByRole('button')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Place Bid' })).toBeDisabled()
+    expect(requests).toBeGreaterThan(before)
+    if (status === 'AWAITING_PAYMENT') {
+      const awaiting = requests
+      live.status = 'SOLD'
+      await page.clock.runFor(1000)
+      await expect(label).toHaveText('Sold')
+      expect(requests).toBe(awaiting + 1)
     }
+    // The product endpoint still checks for relisting every 15 seconds.
+    const closed = requests
+    const refresh = page.waitForResponse(api)
     await page.clock.fastForward(30_000)
-    expect(requests).toBe(before)
+    await refresh
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(product.name)
+    expect(requests).toBe(closed)
   }
 })
 
 test('expired and missing auction information keep the listing accessible', async ({ page }) => {
-  await openProduct(page, {
-    ...auctionProduct, auction: { ...active, is_expired: true, can_bid: false },
-  })
+  const expired = { ...active, is_expired: true, can_bid: false }
+  await mockAuction(page, end, expired)
+  await openProduct(page, { ...auctionProduct, auction: expired })
   await expect(page.getByText('Expired')).toBeVisible()
+  await expect(page.getByText('Waiting for final result')).toBeVisible()
   await expect(page.getByRole('timer')).toHaveCount(0)
-  await expect(page.getByRole('main').getByRole('button')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Place Bid' })).toBeDisabled()
   await openProduct(page, { ...auctionProduct, auction: null })
   await expect(page.getByText(/Auction details unavailable/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Place Bid' })).toHaveCount(0)
 })

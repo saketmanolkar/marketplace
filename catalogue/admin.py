@@ -46,7 +46,7 @@ class ProductAdmin(admin.ModelAdmin):
         "updated_at",
     )
     list_filter = ("category", "listing_type")
-    search_fields = ("name",)
+    search_fields = ("name", "tags")
     list_select_related = ("category",)
     readonly_fields = ("total_units", "sold_units", "stock", "created_at", "updated_at")
 
@@ -121,7 +121,7 @@ class ProductAdmin(admin.ModelAdmin):
                 "classes": ("auction-terms",),
             }))
         return (
-            ("Product information", {"fields": ("category", "name", "description", "specifications")}),
+            ("Product information", {"fields": ("category", "name", "description", "specifications", "tags")}),
             ("Pricing and listing information", {"fields": ("listing_type", "price")}),
             *terms,
             ("Product image", {"fields": ("image",)}),

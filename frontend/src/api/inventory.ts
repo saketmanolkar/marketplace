@@ -5,6 +5,7 @@ import { CatalogueError } from './catalogue'
 export interface Listing extends Pick<Product, 'id' | 'name' | 'image' | 'listing_type' | 'price'> {
   category: number
   description: string
+  tags: string[]
   specifications: Record<string, unknown>
   total: number
   available: number
@@ -63,4 +64,24 @@ async function checkResponse(response: Response) {
     ).join(' · '))
   }
   throw Error('Could not update inventory. Please try again.')
+}
+
+export interface ListingSuggestion {
+  name: string | null
+  description: string | null
+  category: string | null
+  specifications: Record<string, string>
+  tags: string[]
+}
+
+/** Send only the seller's notes. The product itself still uses saveProduct. */
+export async function generateListing(information: string): Promise<ListingSuggestion> {
+  const response = await sessionRequest('/api/ai/generate-listing/', 'POST', {
+    product_information: information,
+  })
+  if (response.ok) return response.json()
+  if (response.status === 403) throw Error('Check your staff access or sign in again.')
+  if (response.status === 429) throw Error('Generation limit reached. Please wait before trying again.')
+  const data = await response.json().catch(() => null)
+  throw Error(data?.product_information?.[0] ?? data?.detail ?? 'The listing assistant is unavailable.')
 }

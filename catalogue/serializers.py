@@ -109,5 +109,5 @@ class ProductDetailSerializer(ProductListSerializer):
     auction = AuctionDetailSerializer(read_only=True, allow_null=True)
 
     class Meta(ProductListSerializer.Meta):
-        fields = ProductListSerializer.Meta.fields + ("description", "specifications", "updated_at")
+        fields = ProductListSerializer.Meta.fields + ("description", "specifications", "tags", "updated_at")
         read_only_fields = fields

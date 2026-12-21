@@ -15,3 +15,6 @@ psycopg-binary==3.3.10
 python-dotenv==1.2.4
 # Parse and format SQL for Django's database tools.
 sqlparse==0.6.1
+# Responses API and typed validation for optional AI suggestions.
+openai==3.74.1
+pydantic==2.14.4

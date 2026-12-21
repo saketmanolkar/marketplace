@@ -45,6 +45,7 @@ export type SpecificationValue =
 
 export interface ProductDetails extends Product {
   description: string
+  tags?: string[]
   specifications: Record<string, SpecificationValue> | null
   updated_at: string
   auction: AuctionDetails | null

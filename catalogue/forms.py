@@ -54,6 +54,14 @@ class ProductAdminForm(forms.ModelForm):
     class Meta:
         model = Product
         fields = "__all__"
+        help_texts = {"tags": 'Enter up to 8 tags as a JSON list, e.g. ["Acoustic", "Beginner"].'}
+        widgets = {"tags": forms.Textarea(attrs={"rows": 2})}
+
+    def clean_tags(self):
+        """A blank optional form field represents an empty list."""
+        if self.data.get("tags", "") == "":
+            return []
+        return self.cleaned_data["tags"]
 
     # Load the inventory controls only on pages that render this form.
     class Media:

@@ -55,7 +55,7 @@ def marketplace_products(*, now, sort, search="", category=None):
     # total count. We only need the full quantity for products on the page.
     products = (
         products_with_stock(rounds)
-        .defer("description", "specifications", "updated_at")
+        .defer("description", "specifications", "tags", "updated_at")
         .filter(Exists(available_units_for_sale().filter(product_id=OuterRef("pk"))))
         .filter(Q(listing_type=ListingType.FIXED_PRICE) | Exists(rounds))
     )
@@ -67,6 +67,7 @@ def marketplace_products(*, now, sort, search="", category=None):
         products = products.filter(
             Q(name__icontains=search)
             | Q(description__icontains=search)
+            | Q(tags__icontains=search)
             | Q(category__name__icontains=search)
             | Q(category__name__in=codes)
         )

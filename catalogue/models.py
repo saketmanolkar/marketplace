@@ -53,6 +53,21 @@ class ListingType(models.TextChoices):
 AUCTION_TYPES = (ListingType.AUCTION, ListingType.AUCTION_BUY_NOW)
 
 
+def normalize_tags(tags):
+    """Keep the first spelling of each keyword and enforce the limit after deduplication."""
+    if not isinstance(tags, list):
+        raise ValidationError("Enter a list of tags.")
+    unique = {}
+    for tag in tags:
+        if not isinstance(tag, str) or not tag.strip() or "\x00" in tag:
+            raise ValidationError("Each tag must be a non-empty string.")
+        tag = tag.strip()
+        unique.setdefault(tag.casefold(), tag)
+    if len(unique) > 8:
+        raise ValidationError("Enter at most 8 unique tags.")
+    return list(unique.values())
+
+
 class ProductQuerySet(models.QuerySet):
     def available(self):
         # OuterRef links the unit search to the current product's primary key.
@@ -74,6 +89,8 @@ class Product(models.Model):
     # Instruments have different specifications. Each listing starts with its own {}.
     # Each instrument can have different attributes. A callable gives each listing its own dict.
     specifications = models.JSONField(default=dict, blank=True)
+    # Descriptive keywords that improve product discovery and search.
+    tags = models.JSONField(default=list, blank=True)
     # Only listings with an immediate purchase option have a product price.
     price = models.DecimalField(
         max_digits=12,
@@ -140,6 +157,10 @@ class Product(models.Model):
         if not self.name or not self.name.strip():
             errors["name"] = "Enter a product name."
         # JSON also supports lists and numbers. Specifications need key-value pairs.
+        try:
+            self.tags = normalize_tags(self.tags)
+        except ValidationError as error:
+            errors["tags"] = error.messages
         if not isinstance(self.specifications, dict):
             errors["specifications"] = "Specifications must be a JSON object."
 

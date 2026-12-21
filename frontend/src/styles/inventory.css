@@ -50,3 +50,14 @@
   .inv-spec { grid-template-columns: minmax(0,1fr) auto; }
   .inv-spec input { grid-column: span 2; }
 }
+
+.inv-fields { border: 0; margin: 0; padding: 0; }
+.inventory .inv-assistant { border-color: #efc1ab; }
+.inv-assistant .inv-primary { justify-self: start; }
+.inv-assistant textarea { width: 100%; }
+.inv-tag-entry { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) auto; }
+.inv-tags { display: flex; flex-wrap: wrap; gap: 8px; }
+.inventory .inv-tags button {
+  background: #fff3eb; border-radius: 18px; color: var(--accent);
+  padding: 5px 12px; max-width: 100%; overflow-wrap: anywhere;
+}

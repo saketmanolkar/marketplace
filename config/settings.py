@@ -26,6 +26,14 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / '.env')
 
 
+# Keep provider selection and credentials on the server. Missing AI settings
+# must not prevent staff from creating products manually.
+AI_PROVIDER = os.getenv("AI_PROVIDER", "openai").strip().lower()
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "").strip()
+AI_TIMEOUT = os.getenv("AI_TIMEOUT", "30")
+
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
@@ -96,6 +104,8 @@ INSTALLED_APPS = [
     'auctions.apps.AuctionsConfig',
     'orders.apps.OrdersConfig',
     'rest_framework',
+    # Register the optional seller listing assistant.
+    'ai.apps.AiConfig',
 ]
 
 # Resolve authentication and user foreign keys to the marketplace's email-based account.

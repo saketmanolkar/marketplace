@@ -8,6 +8,7 @@ import { CategoryNav } from '../components/CategoryNav'
 import { Header } from '../components/Header'
 import { Icon } from '../components/Icon'
 import { ListingBadge, ProductImage } from '../components/ProductMedia'
+import { ProductQA } from '../components/ProductQA'
 import { Specifications } from '../components/Specifications'
 import { price } from '../productDisplay'
 import type { Filters, ProductDetails } from '../types/catalogue'
@@ -110,9 +111,13 @@ export function ProductDetailsPage({ id }: { id: number }) {
           <section aria-labelledby="description-heading">
             <h2 id="description-heading">Description</h2>
             <p>{product.description.trim() || 'No description available.'}</p>
+            {!!product.tags?.length && <ul className="product-tags" aria-label="Product tags">
+              {product.tags.map(tag => <li key={tag}>{tag}</li>)}
+            </ul>}
           </section>
           <Specifications fields={product.specifications} />
         </div>
+        <ProductQA key={product.id} productId={product.id} />
       </article>
     </PageShell>
   )

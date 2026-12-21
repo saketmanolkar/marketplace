@@ -108,3 +108,36 @@
   .specs { font-size: 15px; }
   .auction-terms > div { padding-block: 7px; }
 }
+
+.product-tags { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 0; padding: 0; list-style: none; }
+.product-tags li {
+  background: #f1f3f6; color: var(--ink); padding: 5px 12px; max-width: 100%;
+  border-radius: 20px; font-size: 14px; font-weight: 550;
+}
+
+.product-qa { padding: var(--inset); border-top: 1px solid var(--line); }
+.product-qa h2 { font-size: 22px; letter-spacing: -0.5px; margin-bottom: 8px; }
+.product-qa h2 span { color: var(--accent); }
+.product-qa > p, .product-qa small { color: var(--muted); }
+.product-qa form { display: grid; gap: 10px; margin-top: 20px; }
+.product-qa label { font-weight: 600; }
+.product-qa textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 12px 14px;
+  resize: vertical;
+  font: inherit;
+  color: inherit;
+  border: 1px solid #adb6c3;
+  border-radius: 9px;
+}
+.product-qa form > div { display: flex; align-items: center; justify-content: space-between; }
+.product-qa button { background: var(--orange); padding: 11px 25px; border-radius: 8px; }
+.product-qa button:enabled:hover { background: #ff915f; }
+.product-qa button:disabled { background: #edf0f4; color: var(--muted); }
+.product-qa [role="alert"] { color: #95300c; margin-top: 14px; }
+.product-answer { margin-top: 20px; padding: 18px; background: #f6f7f9; border-radius: 10px; }
+.product-answer h3 { font-size: 18px; margin: 0; }
+.product-answer p { white-space: pre-wrap; line-height: 1.6; }
+.answered-question { font-weight: 600; margin-block: 10px 4px; }
+.product-answer small { display: block; margin-top: 12px; }

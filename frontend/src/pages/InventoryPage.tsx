@@ -3,6 +3,7 @@ import { useAuth } from '../AuthContext'
 import { deleteProduct, inventory, reschedule, saveProduct, type Inventory, type Listing } from '../api/inventory'
 import { useRequest } from '../api/useRequest'
 import { useAuctionRefresh } from '../hooks/useAuctionRefresh'
+import { ListingFields } from '../components/ListingFields'
 import { Header } from '../components/Header'
 import { ProductImage } from '../components/ProductMedia'
 import { auctionLabels, dateTime, listingLabels, price } from '../productDisplay'
@@ -35,7 +36,8 @@ function Dashboard() {
     ? <p>You need permission to view products.</p>
     : <button onClick={retry}>Could not load inventory. Retry</button>
   const data = state.data
-  const rows = data.products.filter(p => p.name.toLowerCase().includes(query.trim().toLowerCase()))
+  const rows = data.products.filter(p =>
+    [p.name, ...p.tags].some(value => value.toLowerCase().includes(query.trim().toLowerCase())))
   function open(next: Edit | null, message = '') {
     setNotice(message)
     setEdit(next)
@@ -152,6 +154,7 @@ function Editor({ data, edit, close, onReschedule }: {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [schedule, setSchedule] = useState(false)
+  const [generating, setGenerating] = useState(false)
   const [dirty, setDirty] = useState(false)
   const configure = item ? item.can_configure : data.can_schedule
   const auction = kind !== 'FIXED_PRICE'
@@ -170,7 +173,7 @@ function Editor({ data, edit, close, onReschedule }: {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (busy) return
+    if (busy || generating) return
     const body = new FormData(event.currentTarget)
     if (!photo) body.delete('image')
     setBusy(true)
@@ -192,18 +195,8 @@ function Editor({ data, edit, close, onReschedule }: {
       <h2>{item.name}</h2><p>{item.available} available · {item.total} total</p>
       <label>Units to add<input name="quantity" type="number" min="1" max={data.stock_limit} defaultValue="1" required /></label>
     </section> : <div className="inv-layout">
-      <div className="inv-stack">
-        <section className="inv-box">
-          <h2>Product information</h2>
-          <label>Product name<input name="name" defaultValue={item?.name} required maxLength={200} /></label>
-          <label>Category<select name="category" defaultValue={item?.category ?? ''} required>
-            <option value="" disabled>Select a category</option>
-            {data.categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select></label>
-          <label>Description<textarea name="description" rows={5} defaultValue={item?.description} required /></label>
-        </section>
-        <SpecificationFields initial={item?.specifications ?? {}} />
-      </div>
+      <ListingFields item={item} categories={data.categories} saving={busy}
+        generating={generating} setGenerating={setGenerating} markDirty={() => setDirty(true)} />
       <div className="inv-stack">
         <section className="inv-box">
           <h2>Product image</h2>
@@ -245,31 +238,10 @@ function Editor({ data, edit, close, onReschedule }: {
       </div>
     </div>}
     {error && <p role="alert">{error}</p>}
-    <div className="inv-submit"><button className="inv-primary" disabled={busy}>
+    <div className="inv-submit"><button className="inv-primary" disabled={busy || generating}>
       {busy ? 'Saving…' : stock ? 'Add stock' : item ? 'Save changes' : 'Create product'}
     </button></div>
   </form>
-}
-
-function SpecificationFields({ initial }: { initial: Record<string, unknown> }) {
-  const [rows, setRows] = useState(() => Object.entries(initial).map(([name, value], id) => ({
-    id, name, value: typeof value === 'string' ? value : JSON.stringify(value), json: typeof value !== 'string',
-  })))
-  return <section className="inv-box">
-    <h2>Specifications</h2>
-    <p>Use text for labels or JSON for numbers, lists and grouped properties.</p>
-    {rows.map(row => <div className="inv-spec" key={row.id}>
-      <input name="specKey" aria-label="Specification name" placeholder="e.g. Material" defaultValue={row.name} required />
-      <input name="specValue" aria-label="Specification value" placeholder="e.g. Maple" defaultValue={row.value} />
-      <select name="specFormat" aria-label="Value format" defaultValue={row.json ? 'json' : 'text'}>
-        <option value="text">Text</option><option value="json">JSON</option>
-      </select>
-      <button type="button" aria-label="Remove specification" onClick={() => setRows(rows.filter(r => r.id !== row.id))}>×</button>
-    </div>)}
-    <button type="button" onClick={() => setRows([...rows, {
-      id: (rows.at(-1)?.id ?? -1) + 1, name: '', value: '', json: false,
-    }])}>+ Add specification</button>
-  </section>
 }
 
 // Keep typed values such as dimensions, booleans and lists intact when editing.
