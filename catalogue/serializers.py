@@ -56,11 +56,19 @@ class AuctionSummarySerializer(serializers.ModelSerializer):
 
 
 class AuctionDetailSerializer(AuctionSummarySerializer):
-    """Add public bidding terms only. Neither reserve nor winner is a public field."""
+    """Show the reserve and whether the highest accepted bid meets it."""
+
+    reserve_met = serializers.SerializerMethodField()
 
     class Meta(AuctionSummarySerializer.Meta):
-        fields = AuctionSummarySerializer.Meta.fields + ("starting_price", "minimum_increment")
+        fields = AuctionSummarySerializer.Meta.fields + (
+            "starting_price", "reserve_price", "reserve_met", "minimum_increment",
+        )
         read_only_fields = fields
+
+    def get_reserve_met(self, auction):
+        # The opening price alone cannot win, even when it equals the reserve.
+        return auction.highest_bid is not None and auction.highest_bid >= auction.reserve_price
 
 
 class ProductImageField(serializers.ImageField):

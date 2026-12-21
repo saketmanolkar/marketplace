@@ -30,7 +30,7 @@ class PlaceBidSerializer(RequestSerializer):
 
 
 class AuctionStateSerializer(AuctionDetailSerializer):
-    """Extend the catalogue's public terms without exposing reserve or winner fields."""
+    """Extend the catalogue's public terms with live bidding data."""
 
     product_id = serializers.IntegerField(source="product_unit.product_id")
     listing_type = serializers.CharField(source="product_unit.product.listing_type")
@@ -40,12 +40,13 @@ class AuctionStateSerializer(AuctionDetailSerializer):
     minimum_next_bid = serializers.SerializerMethodField()
     buy_now_price = serializers.SerializerMethodField()
     bid_count = serializers.IntegerField()
+    viewer_result = serializers.CharField(read_only=True, allow_null=True)
     server_time = serializers.DateTimeField()
 
     class Meta(AuctionDetailSerializer.Meta):
         fields = AuctionDetailSerializer.Meta.fields + (
             "product_id", "listing_type", "current_bid", "minimum_next_bid",
-            "buy_now_price", "bid_count", "server_time",
+            "buy_now_price", "bid_count", "viewer_result", "server_time",
         )
         read_only_fields = fields
 

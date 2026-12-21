@@ -8,6 +8,7 @@ export interface LiveAuction extends AuctionDetails {
   minimum_next_bid: Money
   buy_now_price: Money | null
   bid_count: number
+  viewer_result: 'WON' | 'LOST' | null
   server_time: string
 }
 

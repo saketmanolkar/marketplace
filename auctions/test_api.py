@@ -17,7 +17,7 @@ from .test_lifecycle import at, scheduled_auction
 
 
 class AuctionAPITests(TestCase):
-    """The public API must never reveal reserve prices, user profiles or the winner."""
+    """Auction terms are public. User profiles and winner identities stay private."""
 
     @classmethod
     def setUpTestData(cls):
@@ -43,7 +43,7 @@ class AuctionAPITests(TestCase):
             "id", "product_id", "listing_type", "status", "start_time", "end_time",
             "starting_price", "minimum_increment", "current_price", "current_bid",
             "bid_count", "minimum_next_bid", "buy_now_price", "can_buy_now", "can_bid",
-            "is_expired", "server_time",
+            "is_expired", "server_time", "reserve_price", "reserve_met", "viewer_result",
         })
         self.assertEqual(data["product_id"], self.auction.product_unit.product_id)
         self.assertEqual(data["listing_type"], "AUCTION")
@@ -51,6 +51,9 @@ class AuctionAPITests(TestCase):
         self.assertEqual(data["minimum_next_bid"], "1000.00")
         self.assertEqual(data["minimum_increment"], "100.00")
         self.assertIsNone(data["current_bid"])
+        self.assertIsNone(data["viewer_result"])
+        self.assertEqual(data["reserve_price"], "2000.00")
+        self.assertIs(data["reserve_met"], False)
         self.assertIsNone(data["buy_now_price"])
         self.assertTrue(data["can_bid"])
         self.assertFalse(data["can_buy_now"])
@@ -68,6 +71,9 @@ class AuctionAPITests(TestCase):
         self.assertEqual(state["current_bid"], "1000.00")
         self.assertEqual(state["minimum_next_bid"], "1100.00")
         self.assertEqual(state["bid_count"], 1)
+        self.assertIs(state["reserve_met"], False)
+        self.bid(2000, bidder=self.second)
+        self.assertIs(self.client.get(self.path).json()["reserve_met"], True)
 
     def test_hybrid_price_ceiling(self):
         auction = buy_now_auction()
@@ -75,6 +81,7 @@ class AuctionAPITests(TestCase):
         data = self.client.get(path).json()
         self.assertTrue(data["can_buy_now"])
         self.assertEqual(data["buy_now_price"], "500.00")
+        self.assertEqual(data["reserve_price"], "150.00")
         self.bid(500, auction=auction)
         data = self.client.get(path).json()
         self.assertFalse(data["can_buy_now"])
@@ -104,8 +111,38 @@ class AuctionAPITests(TestCase):
         response = self.client.get(self.path)
         self.assertEqual(response.json()["status"], "AWAITING_PAYMENT")
         self.assertFalse(response.json()["can_bid"])
-        for text in ("reserve", "winner", "bidder", self.first.email, "2000.00"):
+        self.assertIs(response.json()["reserve_met"], True)
+        self.assertEqual(response.json()["reserve_price"], "2000.00")
+        for text in ("winner", "bidder", self.first.email):
             self.assertNotIn(text, response.content.decode())
+
+    def test_only_participants_get_personal_results_before_and_after_payment(self):
+        self.bid(1900)
+        self.bid(2100, bidder=self.second)
+        loser, winner, observer = (session_client(user) for user in (self.first, self.second, customer(3)))
+        self.assertIsNone(loser.get(self.path).json()["viewer_result"])
+        with at(self.auction.end_time):
+            advance_auction(self.auction.pk)
+        self.assertEqual(loser.post(self.path + "pay/", {}, format="json").status_code, 403)
+        for status in ("AWAITING_PAYMENT", "SOLD"):
+            if status == "SOLD":
+                self.assertEqual(winner.post(self.path + "pay/", {}, format="json").status_code, 201)
+            for client, result in ((winner, "WON"), (loser, "LOST"), (observer, None), (self.client, None)):
+                response = client.get(self.path)
+                self.assertIn("no-store", response["Cache-Control"])
+                data = response.json()
+                self.assertEqual(data["status"], status)
+                self.assertEqual(data["viewer_result"], result)
+                self.assertNotIn("winner_id", data)
+                self.assertNotIn("viewer_bids", data)
+
+    def test_below_reserve_has_no_personal_winner_or_loser(self):
+        self.bid(1200)
+        with at(self.auction.end_time):
+            advance_auction(self.auction.pk)
+        state = session_client(self.first).get(self.path).json()
+        self.assertEqual(state["status"], "UNSOLD")
+        self.assertIsNone(state["viewer_result"])
 
     def test_unknown_round_and_unsupported_methods(self):
         missing = "/api/auctions/999999/"

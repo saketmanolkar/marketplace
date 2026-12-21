@@ -1,4 +1,36 @@
 .account-links .wins-link { white-space: nowrap; }
+.reserve-status {
+  margin-bottom: 16px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #a12b22;
+}
+.reserve-status[data-met="true"] { color: #176342; }
+.auction-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: #fff1ee;
+  color: #a12b22;
+}
+.auction-result[data-result="won"] { background: #eaf8f0; color: #176342; }
+.auction-result strong { flex: 1 1 210px; }
+.auction-result a { font-weight: 600; color: inherit; text-decoration: underline; }
+.auction-result button {
+  background: #176342;
+  color: white;
+  font-weight: 600;
+  padding: 10px 18px;
+  border-radius: 8px;
+}
+.auction-result button:enabled:hover { background: #114d32; }
+.auction-result button:disabled { opacity: 0.6; }
+.auction-result [role="alert"] { width: 100%; color: #a12b22; }
 .bid-form { margin-bottom: 12px; }
 .bid-form label { display: block; margin-bottom: 7px; font-size: 15px; font-weight: 600; }
 .bid-form > div { display: flex; flex-wrap: wrap; gap: 10px; }

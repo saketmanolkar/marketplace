@@ -296,6 +296,7 @@ class AuctionTests(CatalogueTests):
             self.assertFalse(data["is_available"])
             self.assertFalse(data["can_purchase"])
             self.assertEqual(data["auction"]["status"], status)
+            self.assertIs(data["auction"]["reserve_met"], True)
             self.assertFalse(data["auction"]["can_bid"])
             self.assertFalse(data["auction"]["can_buy_now"])
             self.assertNotIn("winner", str(data))
@@ -315,11 +316,13 @@ class AuctionTests(CatalogueTests):
                 "start_time": auction.start_time.isoformat().replace("+00:00", "Z"),
                 "end_time": auction.end_time.isoformat().replace("+00:00", "Z"),
                 "starting_price": "100.00", "minimum_increment": "5.00",
+                "reserve_price": "987.00", "reserve_met": False,
                 "current_price": "145.75", "can_bid": True, "can_buy_now": False,
             })
             self.assertEqual(detail["current_bid"], "145.75")
+            self.assertNotIn("reserve_price", summary["auction"])
             for data in (summary, detail):
-                for private in ("reserve", "987.00", "bidder", "winner", bidder.email,
+                for private in ("bidder", "winner", bidder.email,
                                 "permissions", "is_staff", "product_unit", "bids"):
                     self.assertNotIn(private, str(data))
 

@@ -24,7 +24,7 @@ The IDs below are illustrative. Use a cart **item** ID for edits and an **auctio
 | PATCH `/api/cart/items/{id}/` | `{"quantity":1}` | 200 current cart with replacement quantity |
 | DELETE `/api/cart/items/{id}/` | — | 204 empty response |
 | DELETE `/api/cart/` | — | 204 even when empty, retaining the cart |
-| GET `/api/auctions/{id}/` | — | 200 public auction state |
+| GET `/api/auctions/{id}/` | — | 200 auction state with the current viewer's result |
 | GET `/api/auctions/{id}/bids/` | — | 200 public page of masked accepted bids |
 | POST `/api/auctions/{id}/bids/` | `{"amount":"8750.00"}` | 201 accepted `bid` and updated `auction` |
 | POST `/api/checkout/` | `{}` or `{"expected_updated_at":"2026-12-21T10:00:00.123456Z"}` | 201 paid `order` and `message` |
@@ -70,6 +70,8 @@ Checkout purchases the entire cart. Send its last `updated_at` as `expected_upda
   "product_id": 3,
   "listing_type": "AUCTION_BUY_NOW",
   "starting_price": "8000.00",
+  "reserve_price": "10000.00",
+  "reserve_met": false,
   "current_price": "8000.00",
   "current_bid": null,
   "minimum_increment": "250.00",
@@ -82,15 +84,20 @@ Checkout purchases the entire cart. Send its last `updated_at` as `expected_upda
   "can_bid": true,
   "can_buy_now": true,
   "bid_count": 0,
+  "viewer_result": null,
   "server_time": "2026-12-21T10:15:00Z"
 }
 ```
+
+Both auction types expose `reserve_price`. The server sets `reserve_met` to true only when an accepted bid reaches or exceeds that amount.
+
+After the worker awards the auction, `viewer_result` is `WON` for the winner and `LOST` for other bidders. These results persist after payment. Guests, nonparticipants and rounds without a winner receive `null`. The server derives the result from the session and never returns the winner's identity. Only the winner can pay from the product page or My Wins while the auction is `AWAITING_PAYMENT`.
 
 Use `current_bid` to distinguish an opening price from an accepted bid. A first bid may equal the opening price. Once a bid exists, the minimum is the current price plus the increment. The numeric minimum describes the price rule even when bidding is closed. Always check `can_bid` and `can_buy_now`. An overdue scheduled or active auction retains its stored status with `is_expired` true and both actions disabled until the worker processes it.
 
 Send a positive decimal string with at most ten whole digits and two fractional digits. Integer JSON numbers are also accepted. Fractional JSON numbers are rejected to avoid binary floating-point conversion. The placement service rechecks the account, history, deadline and minimum after locking. A qualifying bid in the final two minutes adds two minutes to the existing deadline. The response reads the state before releasing those locks, so its `bid` receipt and `auction` snapshot agree.
 
-Receipts contain `id`, `amount` and `created_at`. Public history adds `bidder`, a keyed alias scoped to one auction. History uses descending creation time and ID. Aliases use Django's salted HMAC with an auction-specific input. Configure the same persistent `DJANGO_SECRET_KEY` on all instances for continuity. With the existing ephemeral development key, a server restart can change aliases and invalidate sessions. Raw bidder IDs, profiles, winners and reserve prices are excluded from public responses.
+Receipts contain `id`, `amount` and `created_at`. Public history adds `bidder`, a keyed alias scoped to one auction. History uses descending creation time and ID. Aliases use Django's salted HMAC with an auction-specific input. Configure the same persistent `DJANGO_SECRET_KEY` on all instances for continuity. With the existing ephemeral development key, a server restart can change aliases and invalidate sessions. Raw bidder IDs, profiles and winner identities are excluded from public responses.
 
 ## Orders and wins
 

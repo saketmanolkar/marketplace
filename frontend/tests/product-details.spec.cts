@@ -20,8 +20,8 @@ const product: ProductDetails = {
 }
 const active: AuctionDetails = {
   id: 7, status: 'ACTIVE', start_time: start, end_time: end,
-  can_bid: true, can_buy_now: false, is_expired: false,
-  starting_price: '20000.00', current_price: '20000.00', minimum_increment: '125.50',
+  can_bid: true, can_buy_now: false, is_expired: false, reserve_met: false,
+  starting_price: '20000.00', reserve_price: '23456.00', current_price: '20000.00', minimum_increment: '125.50',
 }
 const auctionProduct: ProductDetails = {
   ...product, listing_type: 'AUCTION', price: null, auction: active, can_purchase: false,
@@ -60,7 +60,7 @@ async function signInBuyer(page: Page) {
 async function mockAuction(page: Page, serverTime: string, overrides: Partial<LiveAuction> = {}) {
   const live: LiveAuction = {
     ...active, product_id: product.id, listing_type: 'AUCTION', current_bid: null,
-    minimum_next_bid: active.starting_price, buy_now_price: null, bid_count: 0,
+    minimum_next_bid: active.starting_price, buy_now_price: null, bid_count: 0, viewer_result: null,
     server_time: serverTime, ...overrides,
   }
   await page.route(auctionApi, route => route.fulfill({ json: live }))
@@ -236,6 +236,8 @@ test('auction uses IST and the server clock, then follows a bid and deadline ext
   await expect(info.getByText('Open', { exact: true })).toBeVisible()
   await expect(info).toContainText('No bids placed')
   await expect(info).toContainText('₹20,000')
+  await expect(info.locator('.auction-prices').getByText('Reserve price', { exact: true })).toBeVisible()
+  await expect(info.getByText('₹23,456')).toBeVisible()
   await expect(info).toContainText('₹125.50')
   const times = info.locator('dl time')
   await expect(times.first()).toHaveAttribute('datetime', start)
@@ -289,7 +291,7 @@ test('hybrid auction follows live Buy Now and bidding flags and omits private fi
   const hybrid = {
     ...auctionProduct, listing_type: 'AUCTION_BUY_NOW', current_bid: '20000.00',
     price: '30000.00', can_purchase: true,
-    auction: { ...active, can_buy_now: true, reserve_price: '23456.00', winner: 'Private name' },
+    auction: { ...active, can_buy_now: true, winner: 'Private name' },
     bidder_email: 'hidden@example.com',
     specifications: { features: { reserve_price: '23456.00', bidder: 'Private name' } },
   } as const
@@ -305,22 +307,90 @@ test('hybrid auction follows live Buy Now and bidding flags and omits private fi
   await expect(bid).toBeEnabled()
   await expect(main.locator('.auction-prices').getByText('₹20,000')).toHaveCount(2)
   await expect(main.getByText('₹30,000')).toBeVisible()
-  await expect(main).not.toContainText(/23456|23,456|Private name|hidden@example/)
+  await expect(main.locator('.auction-prices').getByText('₹23,456')).toBeVisible()
+  await expect(main).not.toContainText(/23456|Private name|hidden@example/)
+  await expect(main.getByText('Reserve price not met')).toBeVisible()
 
   live.can_buy_now = false
+  live.current_bid = '25000.00'
+  live.bid_count = 2
+  live.reserve_met = true
   live.server_time = '2030-05-01T09:05:01Z'
   await page.clock.runFor(1000)
   await expect(buy).toBeDisabled()
+  await expect(main.getByText('Reserve price met')).toBeVisible()
   await expect(bid).toBeEnabled()
   live.can_bid = false
   live.server_time = end
   live.status = 'AWAITING_PAYMENT'
   await page.clock.fastForward(1000)
-  await expect(bid).toBeDisabled()
-  await expect(main.getByText('Awaiting payment')).toBeVisible()
+  await expect(bid).toHaveCount(0)
+  await expect(main.getByText('Auction ended. Awaiting winner payment.')).toBeVisible()
+  await expect(main.getByRole('button', { name: 'Pay Now' })).toHaveCount(0)
   await expect(main.getByText('Unavailable', { exact: true })).toHaveCount(2)
   await page.setViewportSize({ width: 320, height: 670 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+})
+
+test('winner can confirm payment directly on the product page', async ({ page }) => {
+  await signInBuyer(page)
+  const live = await mockAuction(page, end, {
+    status: 'AWAITING_PAYMENT', viewer_result: 'WON', can_bid: false, reserve_met: true,
+    current_price: '25000.00', current_bid: '25000.00', bid_count: 2,
+  })
+  let payments = 0
+  await page.route('**/api/auctions/7/pay/', route => {
+    payments++
+    live.status = 'SOLD'
+    return route.fulfill({ status: 201, json: { auction: { id: live.id, status: 'SOLD' }, message: 'Paid' } })
+  })
+  await openProduct(page, auctionProduct)
+  const status = page.locator('.auction-status')
+  await expect(status).toContainText('You won this auction! Awaiting payment.')
+  const pay = status.getByRole('button', { name: 'Pay Now' })
+  page.once('dialog', dialog => dialog.dismiss())
+  await pay.click()
+  expect(payments).toBe(0)
+  page.once('dialog', dialog => dialog.accept())
+  await pay.click()
+  await expect(status).toContainText('You won this auction! Payment completed.')
+  await expect(pay).toHaveCount(0)
+  await expect(status.getByRole('link', { name: 'My Orders' })).toHaveAttribute('href', '/orders')
+  expect(payments).toBe(1)
+})
+
+test('outbid buyer sees a loss instead of an old acceptance or payment prompt', async ({ page }) => {
+  await signInBuyer(page)
+  const live = await mockAuction(page, start)
+  await page.route('**/api/auctions/7/bids/', route => {
+    live.current_bid = live.current_price = '24000.00'
+    live.bid_count = 1
+    live.reserve_met = true
+    return route.fulfill({ status: 201, json: { auction: live, bid: { amount: live.current_bid } } })
+  })
+  await openProduct(page, auctionProduct)
+  await page.getByLabel('Bid amount').fill('24000')
+  await page.getByRole('button', { name: 'Place Bid' }).click()
+  await expect(page.getByText(/was accepted/)).toBeVisible()
+  live.status = 'AWAITING_PAYMENT'
+  live.viewer_result = 'LOST'
+  live.server_time = end
+  live.current_bid = live.current_price = '25000.00'
+  live.bid_count = 2
+  live.can_bid = false
+  await expect(page.getByText('You lost this auction.')).toBeVisible()
+  await expect(page.getByText(/was accepted|awaiting payment/i)).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /Place Bid|Pay Now/ })).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Bid history' })).toBeVisible()
+})
+
+test('an unsold round explains that the bid fell short of the reserve', async ({ page }) => {
+  await mockAuction(page, end, {
+    status: 'UNSOLD', can_bid: false, current_bid: '21000.00', bid_count: 1,
+  })
+  await openProduct(page, auctionProduct)
+  await expect(page.getByText('Auction ended. Reserve price was not met.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Pay Now' })).toHaveCount(0)
 })
 
 test('slow live refreshes do not overlap, and retry restores bidding after failure', async ({ page }) => {
@@ -381,9 +451,12 @@ test('fixed and closed listings stop live polling while awaiting payment follows
       is_available: false, available_quantity: 0,
     })
     const label = page.locator('.auction-status')
-    await expect(label).toHaveText(status.toLowerCase().replace('_', ' '), { ignoreCase: true })
+    await expect(label).toHaveText({
+      SOLD: 'Sold', UNSOLD: 'Auction ended without any bids.', CANCELLED: 'Cancelled',
+      AWAITING_PAYMENT: 'Auction ended. Awaiting winner payment.',
+    }[status])
     await expect(page.getByRole('timer')).toHaveCount(0)
-    await expect(page.getByRole('button', { name: 'Place Bid' })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Place Bid' })).toHaveCount(0)
     expect(requests).toBeGreaterThan(before)
     if (status === 'AWAITING_PAYMENT') {
       const awaiting = requests
@@ -409,7 +482,7 @@ test('expired and missing auction information keep the listing accessible', asyn
   await expect(page.getByText('Expired')).toBeVisible()
   await expect(page.getByText('Waiting for final result')).toBeVisible()
   await expect(page.getByRole('timer')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Place Bid' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Place Bid' })).toHaveCount(0)
   await openProduct(page, { ...auctionProduct, auction: null })
   await expect(page.getByText(/Auction details unavailable/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Place Bid' })).toHaveCount(0)

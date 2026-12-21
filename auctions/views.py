@@ -26,7 +26,7 @@ class AuctionView(CustomerAPIView):
     def get(self, request, pk):
         """Look up the requested round even after the product leaves the grid."""
         try:
-            auction = auction_state(pk)
+            auction = auction_state(pk, viewer_id=request.user.pk)
         except Auction.DoesNotExist as error:
             raise Http404 from error
         return Response(AuctionStateSerializer(auction).data)

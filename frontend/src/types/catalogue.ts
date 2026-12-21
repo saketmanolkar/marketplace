@@ -35,7 +35,9 @@ export interface Product {
 // The grid summary omits public bidding terms and the product's full text.
 export interface AuctionDetails extends Auction {
   starting_price: Money
+  reserve_price: Money
   minimum_increment: Money
+  reserve_met: boolean
 }
 
 export type SpecificationValue =

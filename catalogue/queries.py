@@ -132,7 +132,7 @@ def load_auctions(products, now):
     """Fetch just the selected rounds for one page or detail in one extra query."""
     ids = [product.selected_auction_id for product in products if product.selected_auction_id]
     rounds = Auction.objects.only(
-        "id", "status", "starting_price", "current_price", "minimum_increment",
+        "id", "status", "starting_price", "reserve_price", "current_price", "minimum_increment",
         "start_time", "end_time",
     )
     auctions = with_bid_amounts(rounds).in_bulk(ids)
@@ -148,18 +148,28 @@ def load_auctions(products, now):
         product.can_purchase = auction.can_buy_now
 
 
-def auction_state(auction_id):
+def auction_state(auction_id, *, viewer_id=None):
     """Read one round, its stock and bid history summary in one PostgreSQL snapshot."""
-    # Keep large product fields and private auction terms out of frequent polls.
+    # Compare the reserve in the same snapshot as the accepted bids.
     rounds = Auction.objects.select_related("product_unit__product").only(
-        "id", "status", "starting_price", "current_price", "minimum_increment",
-        "start_time", "end_time", "product_unit__product__listing_type",
+        "id", "status", "starting_price", "reserve_price", "current_price", "minimum_increment",
+        "start_time", "end_time", "winner_id", "product_unit__product__listing_type",
         "product_unit__product__price",
     )
     stock = available_units_for_sale().filter(pk=OuterRef("product_unit_id"))
+    if viewer_id is not None:
+        rounds = rounds.annotate(viewer_bids=Count("bids", filter=Q(bids__bidder_id=viewer_id)))
     auction = with_bid_amounts(rounds).annotate(
         in_stock=Exists(stock), bid_count=Count("bids"),
     ).get(pk=auction_id)
+    # Only the worker awards a win. A Buy Now sale has no auction winner.
+    auction.viewer_result = None
+    if (viewer_id is not None and auction.winner_id is not None
+            and auction.status in (AuctionStatus.AWAITING_PAYMENT, AuctionStatus.SOLD)):
+        if auction.winner_id == viewer_id:
+            auction.viewer_result = "WON"
+        elif auction.viewer_bids:
+            auction.viewer_result = "LOST"
     product = auction.product_unit.product
     auction.server_time = timezone.now()
     set_auction_eligibility(auction, product, auction.in_stock, auction.server_time)

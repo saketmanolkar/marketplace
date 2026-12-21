@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { AuctionError, getWins, payForWin, type Win } from '../api/auctions'
+import { useCallback, useEffect, useState } from 'react'
+import { getWins } from '../api/auctions'
+import { useWinPayment } from '../hooks/useWinPayment'
 import { useRequest } from '../api/useRequest'
 import { useAuctionRefresh } from '../hooks/useAuctionRefresh'
 import { useAuth } from '../AuthContext'
@@ -32,42 +33,8 @@ function Wins() {
   const [page, setPage] = useState(1)
   const load = useCallback((signal: AbortSignal) => getWins(page, signal), [page])
   const { state, retry } = useRequest(load)
-  const [busy, setBusy] = useState(false)
+  const { busy, paidId, message, error, pay } = useWinPayment(retry)
   useAuctionRefresh(retry, !busy && state.status === 'success' ? 5000 : null)
-  const [paidId, setPaidId] = useState<number>()
-  const [message, setMessage] = useState('')
-  const [error, setError] = useState('')
-  const pending = useRef<AbortController | null>(null)
-  useEffect(() => () => pending.current?.abort(), [])
-
-  async function pay(win: Win) {
-    if (pending.current || !win.payment_required) return
-    if (!window.confirm(`Confirm mock payment of ${price(win.winning_price)} for ${win.product_name}?`)) return
-    const controller = new AbortController()
-    pending.current = controller
-    setBusy(true)
-    setError('')
-    setMessage('')
-    try {
-      // Winner payments bypass the cart. Re-read the page after the server commits
-      // so a decline keeps its reservation and a paid win loses its payment button.
-      const receipt = await payForWin(win.id, controller.signal)
-      if (!controller.signal.aborted) {
-        setPaidId(receipt.auction.id)
-        setMessage(`${receipt.message} ${win.product_name} · ${price(win.winning_price)}`)
-      }
-    } catch (reason) {
-      if (!controller.signal.aborted) {
-        setError(reason instanceof AuctionError ? reason.message : 'Couldn’t confirm payment. Check your payment status.')
-      }
-    } finally {
-      pending.current = null
-      if (!controller.signal.aborted) {
-        setBusy(false)
-        retry()
-      }
-    }
-  }
 
   if (state.status === 'loading') return <p role="status">Loading wins…</p>
   if (state.status === 'error') return <p role="alert">Couldn’t load your wins. <button onClick={retry}>Retry</button></p>

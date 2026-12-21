@@ -44,11 +44,11 @@ Search conditions are joined with ORM `Q` objects using OR. The category ID and 
 | 405 | Unsupported method, including POST, PUT, PATCH and DELETE |
 | 403 | Existing session authentication can reject an unsafe request without a valid CSRF token before method dispatch |
 
-DRF supplies HEAD and OPTIONS. Every view uses `AllowAny` and exposes only read handlers. No identity, winner, bidder details, permissions, reserve, bid history or administrator-only auction terms are serialized. Public product descriptions and JSON specifications are returned as entered and should contain only public information.
+DRF supplies HEAD and OPTIONS. Every view uses `AllowAny` and exposes only read handlers. No identity, winner, bidder details, permissions, bid history or administrator-only auction terms are serialized. Public product descriptions and JSON specifications are returned as entered and should contain only public information.
 
 ## Example JSON
 
-The examples use illustrative IDs, dates and image names. They show a fixed-price grid item and two detail responses. To obtain the grid shape from either detail example, omit `description`, `specifications`, `updated_at`, `auction.starting_price` and `auction.minimum_increment`.
+The examples use illustrative IDs, dates and image names. They show a fixed-price grid item and two detail responses. To obtain the grid shape from either detail example, omit `description`, `specifications`, `updated_at`, `auction.starting_price`, `auction.reserve_price`, `auction.reserve_met` and `auction.minimum_increment`.
 
 ### Fixed price
 
@@ -93,6 +93,8 @@ The examples use illustrative IDs, dates and image names. They show a fixed-pric
     "can_bid": true,
     "can_buy_now": false,
     "starting_price": "6500.00",
+    "reserve_price": "7500.00",
+    "reserve_met": false,
     "minimum_increment": "100.00"
   },
   "created_at": "2026-12-19T09:00:00Z",
@@ -126,6 +128,8 @@ The examples use illustrative IDs, dates and image names. They show a fixed-pric
     "can_bid": true,
     "can_buy_now": true,
     "starting_price": "8000.00",
+    "reserve_price": "10000.00",
+    "reserve_met": false,
     "minimum_increment": "250.00"
   },
   "created_at": "2026-12-19T10:00:00Z",
@@ -148,7 +152,7 @@ The examples use illustrative IDs, dates and image names. They show a fixed-pric
 
 The product queryset joins the category with `select_related`. An `Exists` condition can stop at the first sellable unit. A separate grouped count gives exact quantities without multiplying inventory rows by rounds or bids. The grid defers description, specifications and update time. It uses the existing one-unit auction rule and one-ongoing-round constraint. Detail queries prefer an ongoing round, then the newest created round, with ID breaking ties. Fixed listings ignore any earlier auctions.
 
-After pagination, `in_bulk` fetches only the selected rounds. Two indexed scalar bid subqueries select highest and latest amounts without loading bid history. Comparing those amounts with the stored price mirrors the bidding service's consistency check. The auction query leaves out reserve and winner fields. Sorting reads the persisted deadline on each request, so an accepted late bid changes subsequent ordering.
+After pagination, `in_bulk` fetches only the selected rounds. Two indexed scalar bid subqueries select highest and latest amounts without loading bid history. Comparing those amounts with the stored price mirrors the bidding service's consistency check. Product details include the reserve price and whether the highest accepted bid meets it. Winner identities remain private. Sorting reads the persisted deadline on each request, so an accepted late bid changes subsequent ordering.
 
 These public flags describe the listing for an eligible customer. They do not authorize the visitor to transact. Separate reads allow a concurrent bid or sale to change state during a request, and page boundaries can move between requests. The existing write services recheck eligibility under lock. Bounded query counts do not guarantee constant execution time. Substring searches and computed sort keys can require scanning or sorting many rows on larger catalogues.
 
