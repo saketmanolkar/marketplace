@@ -47,13 +47,16 @@ export function Header({ search, onSearch }: HeaderProps) {
           {document.title}
         </a>
         <div className="account-links" aria-busy={status === 'loading'}>
-          <a className="cart-link" href="/cart"
+          {user?.role === 'admin' ? <a href="/manage/products">Manage products</a> : <a className="cart-link" href="/cart"
             aria-label={error && !cart ? 'Shopping cart unavailable' : `Shopping cart, ${count} items`}>
             <Icon name="cart" /><span>{error && !cart ? '!' : count}</span>
-          </a>
+          </a>}
           {user ? (
             <>
-              {user.role === 'buyer' && <a className="wins-link" href="/my-wins">My Wins</a>}
+              {user.role === 'buyer' && <>
+                <a className="orders-link" href="/orders">My Orders</a>
+                <a className="wins-link" href="/my-wins">My Wins</a>
+              </>}
               <span title={user.email}>{user.username || user.email}</span>
               <button type="button" disabled={loggingOut} onClick={signOut}>
                 {loggingOut ? 'Logging out…' : 'Logout'}

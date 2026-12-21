@@ -9,7 +9,7 @@ interface CartState {
 }
 
 interface CartActions extends CartState {
-  refresh: () => void
+  refresh: () => Promise<boolean>
   add: (productId: number, quantity: number) => Promise<boolean>
   update: (itemId: number, quantity: number) => void
   remove: (itemId: number) => void

@@ -51,13 +51,15 @@ export async function currentAccount(signal: AbortSignal): Promise<Account | nul
 /** Shared same-origin transport for authenticated writes. */
 export async function sessionRequest(path: `/api/${string}`, method: 'POST' | 'PATCH' | 'DELETE', body?: unknown, signal?: AbortSignal) {
   if (!token) await refreshCsrf()
+  // Let the browser set the multipart boundary for uploaded product images.
+  const multipart = body instanceof FormData
   const response = await fetch(path, {
     method,
     signal,
     mode: 'same-origin',
     credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': token! },
-    body: JSON.stringify(body),
+    headers: multipart ? { 'X-CSRFToken': token! } : { 'Content-Type': 'application/json', 'X-CSRFToken': token! },
+    body: multipart ? body : JSON.stringify(body),
   })
   // Another tab may have rotated the cookie. Refresh on the next explicit
   // attempt, without automatically replaying a potentially costly operation.

@@ -91,8 +91,8 @@ function CartContents() {
             {!cart.can_checkout && <p className="unavailable">
               Your totals include unavailable items. Update or remove them before checkout.
             </p>}
-            <button className="checkout" disabled>Proceed to Checkout</button>
-            <p>Checkout isn’t available yet.</p>
+            <button className="checkout" disabled={busy || !cart.can_checkout}
+              onClick={() => location.assign('/checkout')}>Proceed to Checkout</button>
             <a className="continue-shopping" href="/">Continue Shopping</a>
             <button className="clear-cart" disabled={busy} onClick={confirmClear}>Clear Cart</button>
             {busy && <p role="status">Updating cart…</p>}

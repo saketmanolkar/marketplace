@@ -1,0 +1,49 @@
+import type { Category, Product, Auction } from '../types/catalogue'
+import { sessionRequest } from './auth'
+import { CatalogueError } from './catalogue'
+
+export interface Listing extends Pick<Product, 'id' | 'name' | 'image' | 'listing_type' | 'price'> {
+  category: number
+  description: string
+  specifications: Record<string, unknown>
+  total: number
+  available: number
+  sold: number
+  auction_status: Auction['status'] | null
+  terms: Record<string, string> | null
+  locked: boolean
+  can_configure: boolean
+}
+
+export interface Inventory {
+  products: Listing[]
+  categories: Category[]
+  can_create: boolean
+  can_edit: boolean
+  can_stock: boolean
+  can_schedule: boolean
+  stock_limit: number
+}
+
+const path = '/api/admin/products/'
+
+export async function inventory(signal: AbortSignal): Promise<Inventory> {
+  const response = await fetch(path, { signal, cache: 'no-store' })
+  if (!response.ok) throw new CatalogueError(response.status)
+  return response.json()
+}
+
+export async function saveProduct(body: FormData, id?: number, stock = false) {
+  const url: `/api/${string}` = id ? `${path}${id}/${stock ? 'stock/' : ''}` : path
+  const response = await sessionRequest(url, id && !stock ? 'PATCH' : 'POST', body)
+  if (response.ok) return
+  if (response.status === 403) throw Error('Check your permissions or sign in again.')
+  if (response.status === 404) throw Error('This listing no longer exists. Reload the dashboard.')
+  if (response.status === 400) {
+    const data = await response.json()
+    throw Error(Object.entries(data).map(([key, value]) =>
+      (/^(__all__|detail|\d+)$/.test(key) ? '' : key.replaceAll('_', ' ') + ' · ') + String(value)
+    ).join(' · '))
+  }
+  throw Error('Could not save the listing. Please try again.')
+}
