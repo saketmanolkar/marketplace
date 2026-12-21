@@ -55,11 +55,18 @@ def _lock_listing(auction_id):
     return product, unit, auction
 
 
+def minimum_bid_amount(auction, *, has_bids):
+    """The first bid can equal the opening price. Later bids must add the increment."""
+    if has_bids:
+        return auction.current_price + auction.minimum_increment
+    return auction.starting_price
+
+
 # Read history under the auction lock so a waiting bidder sees the last committed price.
 def _validate_price(auction, amount):
     # A first bid may equal the starting price, so the price alone cannot identify it.
     has_bids = auction.bids.exists()
-    minimum = auction.starting_price
+    minimum = minimum_bid_amount(auction, has_bids=has_bids)
     code = "below_starting_price"
     if has_bids:
         # Both lookups use existing indexes. Direct Bid inserts can leave a stale price.
@@ -67,7 +74,6 @@ def _validate_price(auction, amount):
         highest = amounts.order_by("-amount", "id").first()
         latest = amounts.order_by("-created_at", "-id").first()
         consistent = highest == latest == auction.current_price
-        minimum = auction.current_price + auction.minimum_increment
         code = "below_minimum_bid"
     else:
         consistent = auction.current_price == auction.starting_price
@@ -186,3 +192,13 @@ def process_due_auctions():
         if status is not None:
             changes.append((auction_id, status))
     return changes
+
+
+@transaction.atomic
+def place_bid_with_state(*, auction_id, bidder, amount):
+    """Read the accepted price and deadline before releasing place_bid's locks."""
+    # Catalogue queries depend on the checkout services, which import _lock_listing.
+    from catalogue.queries import auction_state
+
+    bid = place_bid(auction_id=auction_id, bidder=bidder, amount=amount)
+    return bid, auction_state(auction_id)

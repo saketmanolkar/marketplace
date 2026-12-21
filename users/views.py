@@ -40,7 +40,11 @@ class CsrfView(AccountView):
     def get(self, request):
         # get_token tells Django's CSRF middleware to set the matching cookie.
         # React sends this JSON value in X-CSRFToken alongside the browser's cookies.
-        return Response({"csrf_token": get_token(request)})
+        # Let public pages skip an expected anonymous 403 from /me/. Only that
+        # protected endpoint supplies account details. This response is never cached.
+        response = Response({"csrf_token": get_token(request)})
+        response["X-Authenticated"] = "1" if request.user.is_authenticated else "0"
+        return response
 
 
 class RegisterView(AccountView):

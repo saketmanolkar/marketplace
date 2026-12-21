@@ -2,6 +2,7 @@
 
 from django.db.models import Case, Count, Exists, F, OuterRef, Q, Subquery, When
 from django.db.models.functions import Coalesce
+from django.utils import timezone
 
 from auctions.models import ONGOING, Auction, AuctionStatus, Bid
 from orders.services import available_units_for_sale, buy_now_is_open
@@ -94,23 +95,46 @@ def marketplace_products(*, now, sort, search="", category=None):
     return products.order_by("-created_at", "-pk")
 
 
-def load_auctions(products, now):
-    """Fetch just the selected rounds for one page or detail in one extra query."""
-    ids = [product.selected_auction_id for product in products if product.selected_auction_id]
+def with_bid_amounts(queryset):
+    """Read the highest and latest accepted amounts without materializing history."""
     bids = Bid.objects.filter(auction_id=OuterRef("pk"))
     # Each subquery follows a Bid index and reads one amount. A first bid can
     # equal the opening price, so only an actual Bid row establishes current_bid.
-    auctions = (
-        Auction.objects.only(
-            "id", "status", "starting_price", "current_price", "minimum_increment",
-            "start_time", "end_time",
-        )
-        .annotate(
-            highest_bid=Subquery(bids.order_by("-amount", "pk").values("amount")[:1]),
-            latest_bid=Subquery(bids.order_by("-created_at", "-pk").values("amount")[:1]),
-        )
-        .in_bulk(ids)
+    return queryset.annotate(
+        highest_bid=Subquery(bids.order_by("-amount", "pk").values("amount")[:1]),
+        latest_bid=Subquery(bids.order_by("-created_at", "-pk").values("amount")[:1]),
     )
+
+
+def set_auction_eligibility(auction, product, in_stock, now):
+    """Apply the same read-only eligibility flags to catalogue and auction responses."""
+    # Preserve the worker's stored status. Flag overdue rounds without
+    # predicting the winner or performing a lifecycle transition on GET.
+    auction.is_expired = (
+        auction.status in (AuctionStatus.SCHEDULED, AuctionStatus.ACTIVE)
+        and now >= auction.end_time
+    )
+    # Bidding rejects inconsistent imported history even during a live round.
+    if auction.highest_bid is None:
+        consistent = auction.current_price == auction.starting_price
+    else:
+        consistent = auction.highest_bid == auction.latest_bid == auction.current_price
+    auction.can_bid = (
+        in_stock and consistent and product.listing_type in AUCTION_TYPES
+        and auction.status == AuctionStatus.ACTIVE
+        and auction.start_time <= now < auction.end_time
+    )
+    auction.can_buy_now = in_stock and buy_now_is_open(product, auction, now)
+
+
+def load_auctions(products, now):
+    """Fetch just the selected rounds for one page or detail in one extra query."""
+    ids = [product.selected_auction_id for product in products if product.selected_auction_id]
+    rounds = Auction.objects.only(
+        "id", "status", "starting_price", "current_price", "minimum_increment",
+        "start_time", "end_time",
+    )
+    auctions = with_bid_amounts(rounds).in_bulk(ids)
     for product in products:
         auction = auctions.get(product.selected_auction_id)
         product.auction = auction
@@ -119,20 +143,23 @@ def load_auctions(products, now):
         if auction is None:
             continue
 
-        # Preserve the worker's stored status. Flag overdue rounds without
-        # predicting the winner or performing a lifecycle transition on GET.
-        auction.is_expired = (
-            auction.status in (AuctionStatus.SCHEDULED, AuctionStatus.ACTIVE)
-            and now >= auction.end_time
-        )
-        # Bidding rejects inconsistent imported history even during a live round.
-        if auction.highest_bid is None:
-            consistent = auction.current_price == auction.starting_price
-        else:
-            consistent = auction.highest_bid == auction.latest_bid == auction.current_price
-        auction.can_bid = (
-            in_stock and consistent and auction.status == AuctionStatus.ACTIVE
-            and auction.start_time <= now < auction.end_time
-        )
-        auction.can_buy_now = in_stock and buy_now_is_open(product, auction, now)
+        set_auction_eligibility(auction, product, in_stock, now)
         product.can_purchase = auction.can_buy_now
+
+
+def auction_state(auction_id):
+    """Read one round, its stock and bid history summary in one PostgreSQL snapshot."""
+    # Keep large product fields and private auction terms out of frequent polls.
+    rounds = Auction.objects.select_related("product_unit__product").only(
+        "id", "status", "starting_price", "current_price", "minimum_increment",
+        "start_time", "end_time", "product_unit__product__listing_type",
+        "product_unit__product__price",
+    )
+    stock = available_units_for_sale().filter(pk=OuterRef("product_unit_id"))
+    auction = with_bid_amounts(rounds).annotate(
+        in_stock=Exists(stock), bid_count=Count("bids"),
+    ).get(pk=auction_id)
+    product = auction.product_unit.product
+    auction.server_time = timezone.now()
+    set_auction_eligibility(auction, product, auction.in_stock, auction.server_time)
+    return auction
