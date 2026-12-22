@@ -1,0 +1,20 @@
+# Only send source and build inputs. Exclude host node_modules, dist, reports,
+# screenshots, Git metadata and local environment files by default.
+**
+!package.json
+!package-lock.json
+!tsconfig.json
+!vite.config.ts
+!index.html
+!sound.svg
+!nginx.conf
+!src/**
+!public/**
+# The project's build type-checks the browser tests without running them.
+!playwright.config.cts
+!tests/**/*.cts
+**/.env*
+**/*.key
+**/*.pem
+**/node_modules
+**/.DS_Store

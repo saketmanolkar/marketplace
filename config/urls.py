@@ -33,6 +33,10 @@ urlpatterns = [
 
 # During development, serve files from MEDIA_ROOT at URLs starting with MEDIA_URL.
 if settings.DEBUG:
+    # Local Gunicorn lacks runserver's static handler. Serve the collected admin
+    # assets only in debug mode when a collection directory is configured.
+    if settings.STATIC_ROOT:
+        urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)
     urlpatterns += static(
         settings.MEDIA_URL,
         document_root=settings.MEDIA_ROOT,

@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import type { LiveAuction } from '../src/api/auctions'
 import type { Cart } from '../src/api/cart'
@@ -88,14 +89,19 @@ async function freeze(page: Page, time: string) {
 
 test('image, name and new-tab links preserve the filtered second page', async ({ page, context }) => {
   const query = '?search=studio&category=17&sort=-price&page=2'
-  const item = { ...product, image: '/sound.svg' }
+  // Vite hashes the favicon in production. Serve the same fixture in both builds.
+  const item = { ...product, image: '/media/studio-keyboard.svg' }
+  await context.route('**/media/studio-keyboard.svg', route =>
+    route.fulfill({ path: join(__dirname, '..', 'sound.svg') }))
   await context.route(api, route => route.fulfill({ json: item }))
   await page.route('**/api/products/?*', route => route.fulfill({
     json: { count: 13, next: null, previous: '/api/products/', results: [item] },
   }))
   await page.goto('/' + query)
   const card = page.getByRole('article')
-  await card.getByRole('img').click()
+  const image = card.getByRole('img', { name: item.name })
+  await expect.poll(() => image.evaluate(node => (node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+  await image.click()
   await expect(page).toHaveURL('/products/42' + query)
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(item.name)
   await page.goBack()

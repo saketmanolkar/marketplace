@@ -1,0 +1,145 @@
+# Both Django processes use the internal database and the same signing key.
+# The worker has no need for the backend's OpenAI credentials.
+x-django-environment: &django-environment
+  DB_HOST: db
+  DB_PORT: "5432"
+  DB_NAME: "${DB_NAME:-marketplace_db}"
+  DB_USER: "${DB_USER:-marketplace_user}"
+  DB_PASSWORD: "${DB_PASSWORD:-}"
+  DB_PASSWORD_FILE: /run/marketplace-db/password
+  # The demo runs over loopback HTTP. Keep Django errors private even if local
+  # runserver uses DJANGO_DEBUG=1 in the same .env file.
+  DJANGO_DEBUG: "0"
+  DJANGO_SECURE_COOKIES: "${DJANGO_SECURE_COOKIES:-0}"
+  DJANGO_ALLOWED_HOSTS: "${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,backend}"
+  DJANGO_STATIC_ROOT: /app/staticfiles
+  DJANGO_SECRET_KEY: "${DJANGO_SECRET_KEY:-}"
+  DJANGO_SECRET_KEY_FILE: /var/lib/marketplace/django.key
+
+services:
+  db:
+    image: postgres:19
+    restart: unless-stopped
+    # Use the official entrypoint with a private fallback password only for
+    # new clusters. Keep this inline so Docker needs no host directory mounts.
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        if [ -z "$$POSTGRES_PASSWORD" ]; then
+          file=/run/marketplace-db/password
+          if [ ! -s "$$file" ] && [ ! -s "$$PGDATA/PG_VERSION" ]; then
+            od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$$file.tmp"
+            test -s "$$file.tmp"
+            chmod 0444 "$$file.tmp"
+            mv "$$file.tmp" "$$file"
+          fi
+          if [ ! -s "$$file" ]; then
+            echo "Set DB_PASSWORD to the existing database password in .env." >&2
+            exit 1
+          fi
+          export POSTGRES_PASSWORD_FILE="$$file"
+        fi
+        exec docker-entrypoint.sh postgres
+    # Compose reads the root .env. Pass only the values needed to initialize
+    # an empty database volume, leaving Django's DB_HOST and DB_PORT alone.
+    environment:
+      POSTGRES_DB: "${DB_NAME:-marketplace_db}"
+      POSTGRES_USER: "${DB_USER:-marketplace_user}"
+      POSTGRES_PASSWORD: "${DB_PASSWORD:-}"
+    ports:
+      # Keep the container local to this machine and leave port 5433 free for Postgres.app.
+      - "127.0.0.1:5434:5432"
+    volumes:
+      # PostgreSQL 19 stores its cluster under /var/lib/postgresql/19/docker.
+      # Mount the parent so the versioned directory persists across container replacements.
+      - postgres_data:/var/lib/postgresql
+      - db_credentials:/run/marketplace-db
+    healthcheck:
+      # Check TCP so the temporary initialization server cannot signal readiness.
+      # Double dollars defer variable expansion to the shell inside the container.
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -p 5432 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  backend:
+    build: .
+    image: &backend-image "${COMPOSE_PROJECT_NAME}-backend"
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      # Leave the host's existing Django server on port 8000.
+      - "127.0.0.1:8001:8000"
+    environment:
+      <<: *django-environment
+      # Enable the assignment's seed command separately from Django debug mode.
+      DJANGO_ALLOW_DEMO_SEED: "1"
+      SEED_DEMO: "${SEED_DEMO:-1}"
+      SEED_ADMIN1_PASSWORD: "${SEED_ADMIN1_PASSWORD:-}"
+      SEED_BUYER1_PASSWORD: "${SEED_BUYER1_PASSWORD:-}"
+      SEED_BUYER2_PASSWORD: "${SEED_BUYER2_PASSWORD:-}"
+      # Inject AI configuration only at runtime. No credentials enter the build.
+      AI_PROVIDER: "${AI_PROVIDER:-openai}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      OPENAI_MODEL: "${OPENAI_MODEL:-}"
+      AI_TIMEOUT: "${AI_TIMEOUT:-30}"
+    volumes:
+      - backend_media:/app/media
+      - backend_static:/app/staticfiles
+      # The fallback signing key must stay outside both public directories.
+      - backend_state:/var/lib/marketplace
+      - db_credentials:/run/marketplace-db:ro
+    healthcheck:
+      # Gunicorn starts only after migrations, first-run seeding and collectstatic.
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), 2).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  auction-worker:
+    image: *backend-image
+    pull_policy: never
+    # Replace the image CMD. The existing command polls once per second by default.
+    command: ["python", "manage.py", "run_auction_worker"]
+    depends_on:
+      db:
+        condition: service_healthy
+      # Never run the worker against a partly initialized shop.
+      backend:
+        condition: service_healthy
+    environment:
+      <<: *django-environment
+      PGAPPNAME: marketplace-auction-worker
+    volumes:
+      - backend_state:/var/lib/marketplace:ro
+      - db_credentials:/run/marketplace-db:ro
+    restart: unless-stopped
+    # Python handles SIGTERM directly and finishes the current pass before exiting.
+    stop_signal: SIGTERM
+    stop_grace_period: 30s
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      # Keep the Vite dev server on 5173 independent of the compiled site.
+      - "127.0.0.1:8080:80"
+    volumes:
+      # Share uploads and collected Django Admin assets without granting writes.
+      - backend_media:/srv/django/media:ro
+      - backend_static:/srv/django/static:ro
+
+volumes:
+  postgres_data:
+  db_credentials:
+  backend_media:
+  backend_static:
+  backend_state:

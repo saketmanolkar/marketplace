@@ -42,12 +42,19 @@ AI_TIMEOUT = os.getenv("AI_TIMEOUT", "30")
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.environ.get("DJANGO_DEBUG", "1") == "1"
 
-# Development may use an ephemeral key; set DJANGO_SECRET_KEY for a persistent key.
-SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY") or (get_random_secret_key() if DEBUG else "")
+# SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY") or (get_random_secret_key() if DEBUG else "")
+# Docker can read a persistent signing key. Local debug runs keep the temporary fallback.
+SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY")
+if not SECRET_KEY and os.environ.get("DJANGO_SECRET_KEY_FILE"):
+    SECRET_KEY = Path(os.environ["DJANGO_SECRET_KEY_FILE"]).read_text().strip()
+if not SECRET_KEY and DEBUG:
+    SECRET_KEY = get_random_secret_key()
 if not SECRET_KEY:
     raise RuntimeError("Set DJANGO_SECRET_KEY when debug is disabled.")
 
-ALLOWED_HOSTS = []
+# ALLOWED_HOSTS = []
+# Compose supplies a comma-separated list. Local development keeps Django's defaults.
+ALLOWED_HOSTS = [host.strip() for host in os.getenv("DJANGO_ALLOWED_HOSTS", "").split(",") if host.strip()]
 
 
 # Application definition
@@ -128,9 +135,12 @@ SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = 'Lax'
 CSRF_COOKIE_SAMESITE = 'Lax'
 
-# Local debug runs over HTTP. Deployed sites must send both cookies over HTTPS.
-SESSION_COOKIE_SECURE = not DEBUG
-CSRF_COOKIE_SECURE = not DEBUG
+# SESSION_COOKIE_SECURE = not DEBUG
+# Compose runs on loopback HTTP with debug off. Other environments keep the previous default.
+SESSION_COOKIE_SECURE = (os.getenv("DJANGO_SECURE_COOKIES") or ("0" if DEBUG else "1")) != "0"
+# CSRF_COOKIE_SECURE = not DEBUG
+# Send both cookies over the same transport while retaining CSRF validation.
+CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
 
 # Sessions must load before authentication can attach the signed-in user to a request.
 MIDDLEWARE = [
@@ -177,6 +187,10 @@ WSGI_APPLICATION = 'config.wsgi.application'
 
 # Use PostgreSQL as the default database. Require all connection details
 # from the environment so Django stops if a setting is missing.
+if not os.getenv("DB_PASSWORD") and os.getenv("DB_PASSWORD_FILE"):
+    # Compose shares a generated password when a new installation has no .env.
+    os.environ["DB_PASSWORD"] = Path(os.environ["DB_PASSWORD_FILE"]).read_text().strip()
+
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.postgresql',
@@ -226,6 +240,9 @@ USE_TZ = True
 
 # Django serves packaged assets such as the inventory script under this URL prefix.
 STATIC_URL = 'static/'
+
+# Gunicorn uses a collected directory in Docker. Local runserver still uses app assets.
+STATIC_ROOT = os.getenv("DJANGO_STATIC_ROOT") or None
 
 
 # Browsers use this URL prefix to request uploaded files.

@@ -157,10 +157,11 @@ class InventoryTests(CatalogueTests):
         }])
 
     def test_complete_fixed_price_detail(self):
-        product = fixed()
+        product = fixed(tags=["acoustic", "guitar"])
         self.assertEqual(self.detail(product), {
             **self.grid()["results"][0],
             "description": product.description, "specifications": product.specifications,
+            "tags": ["acoustic", "guitar"],
             "updated_at": product.updated_at.isoformat().replace("+00:00", "Z"),
         })
 

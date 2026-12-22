@@ -146,8 +146,9 @@ class Command(BaseCommand):
                             help="Start three safe seed auctions in 30 seconds, ending in 5, 7 and 9 minutes.")
 
     def handle(self, *args, **options):
-        if not settings.DEBUG:
-            raise CommandError("Demo account creation is only enabled in development.")
+        # Only the local Compose backend opts into seeding with debug disabled.
+        if not settings.DEBUG and os.getenv("DJANGO_ALLOW_DEMO_SEED") != "1":
+            raise CommandError("Demo seeding is disabled in this environment.")
         now = timezone.now().replace(microsecond=0)
         written = []
         demo_ids = []
