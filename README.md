@@ -2,7 +2,7 @@
 
 A single-vendor shop for musical instruments. Buyers can purchase at a fixed price, compete in a timed auction, or use Buy Now while an auction is open. The store administrator manages inventory and acts as the seller. All prices are in Indian rupees and all payments are simulated.
 
-[Setup](#setup) · [Live demo](#live-demo) · [Architecture](#architecture) · [Data model](#data-model) · [Bidding](#concurrent-bidding) · [AI](#ai-features) · [API](#api-reference) · [Tests](#automated-testing) · [Trade-offs](#engineering-decisions-and-trade-offs)
+[Setup](#setup) · [Live demo](#live-demo) · [Docker commands](#docker-commands) · [Architecture](#architecture) · [Data model](#data-model) · [Bidding](#concurrent-bidding) · [AI](#ai-features) · [API](#api-reference) · [Tests](#automated-testing) · [Trade-offs](#engineering-decisions-and-trade-offs)
 
 ## Features
 
@@ -47,18 +47,34 @@ If the app is already running, apply the changes with `docker compose up -d`.
 
 </details>
 
-### 2. Start the marketplace
+### 2. Start all four services
 
 ```sh
 docker compose up -d --build
+```
+
+The first build may take a few minutes. Docker runs everything in the background. You can skip activating `.venv` and starting PostgreSQL, Django, Vite or the auction worker separately.
+
+### 3. Check that the app is ready
+
+```sh
 docker compose ps
 ```
 
-The first build may take a few minutes. **You're ready when** `db` and `backend` show `healthy` and both `frontend` and `auction-worker` are running. If a service is still starting, wait a few seconds and run `docker compose ps` again.
+Look for these four services in the output. The **Status** column may show `Up` for a running service.
 
-Docker automatically prepares the database and loads 30 products with photos, one administrator and two buyers on the first run. The three demo auctions end **5, 7 and 9 minutes after the data loads**, so go straight to sign-in to try live bidding.
+| Service | What it does | Expected status |
+| --- | --- | --- |
+| `db` | Stores the marketplace data in PostgreSQL | Up (healthy) |
+| `backend` | Runs the Django REST APIs and Django Admin | Up (healthy) |
+| `frontend` | Serves the React app through Nginx | Up |
+| `auction-worker` | Opens and closes auctions automatically | Up |
 
-### 3. Get the logins and open the site
+If a service is still starting, wait a few seconds and run `docker compose ps` again. If it keeps restarting, [check the logs](#view-logs).
+
+**First run only.** The backend automatically loads 30 products with photos, one administrator and two buyers into a fresh database. The demo auctions are scheduled to end **5, 7 and 9 minutes after the data loads**. Go straight to sign-in to try live bidding.
+
+### 4. Get the demo logins and open the site
 
 Run this in the same terminal to see the three email addresses, generated passwords and auction times. Keep the output private.
 
@@ -66,54 +82,21 @@ Run this in the same terminal to see the three email addresses, generated passwo
 docker compose exec backend cat /var/lib/marketplace/seed-logins.txt
 ```
 
-Open **[Music Marketplace](http://127.0.0.1:8080/)**. You should see the instrument catalogue.
+| Page | URL | What to try |
+| --- | --- | --- |
+| **Marketplace** | [localhost:8080](http://localhost:8080/) | Browse the catalogue and sign in as a buyer. |
+| Seller dashboard | [localhost:8080/manage/products](http://localhost:8080/manage/products) | Sign in as the administrator to manage listings and stock. |
+| Django Admin | [localhost:8080/admin/](http://localhost:8080/admin/) | Use the administrator account to inspect records. |
+| Products API | [localhost:8001/api/products/](http://localhost:8001/api/products/) | Inspect product data directly from Django. |
 
-| To try | Where to go |
-| --- | --- |
-| Shopping and bidding | [Log in](http://127.0.0.1:8080/login) with the first buyer's email and password. |
-| Two people bidding | Open the [login page](http://127.0.0.1:8080/login) in a private window and sign in as the second buyer. |
-| Managing products | Sign in as the administrator and open [Manage products](http://127.0.0.1:8080/manage/products) or [Django Admin](http://127.0.0.1:8080/admin/). |
-
-**[Continue to the live demo](#live-demo)** for a step-by-step auction and checkout walkthrough.
-
-<details>
-<summary>Stop the app and come back later</summary>
-
-Run `docker compose stop` when you're finished. To return, start Docker, open a terminal in the `marketplace` folder and run `docker compose start`. Reopen [the marketplace](http://127.0.0.1:8080/).
-
-Your accounts, products, photos and orders persist in Docker volumes. Auction deadlines continue while the app is stopped. Restarting does not create a new set of auctions.
-
-</details>
-
-<details>
-<summary>Run another timed demo or load sample data manually</summary>
-
-**Skip this on the first run.** The [startup script](docker/initialize.py) applies database migrations automatically. It loads sample data only when it finds a fresh database. To use normal auction times from the beginning, set `SEED_DEMO=0` in `.env` before the first startup.
-
-To schedule another short demo, run
-
-```sh
-docker compose exec backend python manage.py seed_marketplace --demo
-```
-
-This needs three eligible sample auctions across both formats. It can reuse imminent rounds or select other listings. If too few remain without bids or purchases, use **Manage products** to schedule a new auction.
-
-To fill gaps in the sample catalogue and accounts without requesting short auctions, run
-
-```sh
-docker compose exec backend python manage.py seed_marketplace
-```
-
-Both commands change the development database. The [seed command](catalogue/management/commands/seed_marketplace.py) keeps existing accounts and prints any newly created logins in the terminal.
-
-</details>
+For the **[two-buyer demo](#live-demo)**, sign in as the first buyer in a regular window and the second buyer in a private window.
 
 <details>
 <summary>Having trouble starting or signing in?</summary>
 
 - **Docker cannot connect.** Check that Docker is running. Try `docker compose ps` again from the folder containing `docker-compose.yml`.
 - **Port already in use.** The app needs ports `8080`, `8001` and `5434` available on your computer.
-- **The page won't load.** Use [http://127.0.0.1:8080/](http://127.0.0.1:8080/). If the backend is unhealthy, inspect `docker compose logs --tail=50 db backend`.
+- **The page won't load.** Use [http://localhost:8080/](http://localhost:8080/). If the backend is unhealthy, inspect `docker compose logs --tail=50 db backend`.
 - **The login report is missing or says “password from environment”.** An existing database keeps its original logins and may have no report. If you configured `SEED_ADMIN1_PASSWORD`, `SEED_BUYER1_PASSWORD` or `SEED_BUYER2_PASSWORD` before the first run, use those passwords.
 
 </details>
@@ -128,11 +111,69 @@ A fresh [catalogue](catalogue/seed_data.py) has **30 products with photos** acro
 | Fender Stratocaster Electric Guitar | ₹35,000 | ₹46,000 | ₹1,000 | ₹62,000 | 7 min |
 | Yamaha Alto Saxophone | ₹65,000 | ₹89,000 | ₹1,500 | — | 9 min |
 
-1. [Sign in](http://127.0.0.1:8080/login) as different buyers in a regular and a private window. Search for “sitar” and open the same product in both.
+1. [Sign in](http://localhost:8080/login) as different buyers in a regular and a private window. Search for “sitar” and open the same product in both.
 2. Bid ₹18,000 as the first buyer. In the other window, watch the reserve indicator and highest bid update. Bid ₹18,500 as the second buyer. To observe a five-minute close, finish bidding before the last two minutes. To demonstrate an extension, submit a qualifying bid inside that window.
-3. While waiting, add a fixed-price instrument to the [cart](http://127.0.0.1:8080/cart), confirm mock checkout and open [My Orders](http://127.0.0.1:8080/orders). A separate Buy Now purchase is available on the electric guitar while eligible.
-4. At closing, compare the winner and losing bidder views. The winner can use **Pay Now** in [My Wins](http://127.0.0.1:8080/my-wins). A round with no qualifying bid ends unsold.
+3. While waiting, add a fixed-price instrument to the [cart](http://localhost:8080/cart), confirm mock checkout and open [My Orders](http://localhost:8080/orders). A separate Buy Now purchase is available on the electric guitar while eligible.
+4. At closing, compare the winner and losing bidder views. The winner can use **Pay Now** in [My Wins](http://localhost:8080/my-wins). A round with no qualifying bid ends unsold.
 5. With AI configured, ask which playing tool the sitar uses. Check the answer against “Mizrab” in its specifications. In a separate staff session, try **Generate Listing** with a few facts about an instrument. Review the draft before saving.
+
+## Docker commands
+
+Run these commands from the `marketplace` folder containing `docker-compose.yml`.
+
+### Seed the database manually (optional)
+
+**Skip this step on a fresh installation.** The [backend initializer](docker/initialize.py) applies migrations at startup and loads sample data only when the database has no tables. To use normal auction times from the beginning, set `SEED_DEMO=0` in `.env` before the first startup.
+
+Choose **one** command depending on what you need.
+
+**Normal mode** fills gaps in the sample catalogue and accounts.
+
+```sh
+docker compose exec backend python manage.py seed_marketplace
+```
+
+**Demo mode** also schedules three eligible auctions to end within ten minutes, before any late-bid extensions.
+
+```sh
+docker compose exec backend python manage.py seed_marketplace --demo
+```
+
+The [seed command](catalogue/management/commands/seed_marketplace.py) preserves existing accounts and prints any new logins in the terminal. Demo mode needs three eligible sample auctions across both auction formats. If too few remain without bids or purchases, schedule a new auction in **Manage products**.
+
+### View logs
+
+Follow all four services in real time.
+
+```sh
+docker compose logs -f
+```
+
+To watch auction openings and closings only, follow the worker.
+
+```sh
+docker compose logs -f auction-worker
+```
+
+Press **Ctrl+C** to leave the log view. The containers keep running.
+
+### Everyday commands
+
+| Action | Command |
+| --- | --- |
+| Stop all services | `docker compose stop` |
+| Start previously stopped services | `docker compose start` |
+| Restart all services | `docker compose restart` |
+| Apply changes to `.env` | `docker compose up -d` |
+| Rebuild after code changes | `docker compose up -d --build` |
+| Remove containers and keep the named volumes | `docker compose down` |
+| Recreate the containers after `down` | `docker compose up -d` |
+| Open the Django shell | `docker compose exec backend python manage.py shell` |
+| Open a terminal inside the backend container | `docker compose exec backend sh` |
+
+Auction deadlines continue while the app is stopped. Restarting preserves the existing auction schedule.
+
+> **Data loss warning.** Only run `docker compose down -v` if you intend to delete the project's persistent volumes, including the database, uploaded photos and generated credentials.
 
 ## Architecture
 
@@ -262,7 +303,7 @@ Use the frontend origin. Get `/api/auth/csrf/` first, retain the cookies and sen
 Use JSON for ordinary requests and multipart forms for image uploads. Auction actions use the nested auction ID from the product response. Money uses decimal strings and timestamps use ISO 8601. Catalogue filters include `search`, `category`, `page`, `page_size` and `sort` (`newest`, `price`, `-price` or `ending_soon`).
 
 ```sh
-curl 'http://127.0.0.1:8080/api/products/?search=guitar&sort=price&page=1'
+curl 'http://localhost:8080/api/products/?search=guitar&sort=price&page=1'
 ```
 
 </details>
