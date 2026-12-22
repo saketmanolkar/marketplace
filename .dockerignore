@@ -1,0 +1,39 @@
+# Deny everything by default, including .git, virtual environments, frontend
+# dependencies, local uploads, databases, backups and root environment files.
+**
+!requirements.txt
+!manage.py
+!docker/backend-start.sh
+!docker/initialize.py
+!ai/
+!auctions/
+!catalogue/
+!config/
+!orders/
+!users/
+!ai/**/*.py
+!auctions/**/*.py
+!catalogue/**/*.py
+!config/**/*.py
+!orders/**/*.py
+!users/**/*.py
+!catalogue/static/**
+!catalogue/seed_images/*.webp
+!catalogue/seed_images/CREDITS.md
+
+# Keep development files out of the allowed application directories too.
+**/.env*
+**/*.pem
+**/*.key
+**/.git
+**/.venv
+**/__pycache__
+**/*.py[cod]
+**/node_modules
+**/backups
+**/*.dump
+**/*.sqlite3
+**/.DS_Store
+**/tests.py
+**/test_*.py
+**/api_testing.py

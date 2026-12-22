@@ -3,3 +3,6 @@ __pycache__/
 *.py[cod]
 .env
 db.sqlite3
+
+# Keep user uploads out of version control.
+/media/

@@ -1,0 +1,80 @@
+/* Keep account links ahead of search in the tab order, with room for long emails. */
+.masthead-inner { gap: clamp(16px, 3vw, 44px); }
+.masthead form { order: 1; }
+.account-links {
+  order: 2;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 15px;
+  font-weight: 600;
+  min-width: 0;
+}
+.account-links span {
+  max-width: min(17vw, 210px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.account-links a { color: inherit; text-decoration: none; padding-block: 10px; }
+.account-links a:last-child, .account-links button {
+  color: var(--orange);
+  border: 1px solid;
+  border-radius: 8px;
+  padding: 9px 15px;
+  white-space: nowrap;
+}
+.account-links :is(a, button):hover, .session-warning button { text-decoration: underline; }
+.account-links :focus-visible { outline-color: white; }
+.session-warning { padding-bottom: 12px; }
+
+.account-panel {
+  max-width: 490px;
+  margin-inline: auto;
+  padding: clamp(20px, 4vw, 36px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: white;
+  box-shadow: 0 2px 4px #10182806;
+}
+.account-panel form { display: grid; gap: 16px; margin-block: 24px; }
+.account-names { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.account-field { min-width: 0; }
+.account-field label { font-size: 15px; font-weight: 600; }
+.account-field input {
+  display: block;
+  width: 100%;
+  padding: 11px 12px;
+  margin-top: 5px;
+  border: 1px solid #adb6c3;
+  border-radius: 8px;
+}
+.account-field input[aria-invalid="true"] { border-color: var(--accent); }
+.account-panel [role="alert"] { color: #a72c14; font-size: 14px; margin-top: 4px; }
+.account-panel button {
+  margin-top: 5px;
+  padding: 13px;
+  background: var(--orange);
+  border-radius: 9px;
+  font-weight: 700;
+}
+.account-panel button:hover { background: #ff915f; }
+.account-panel button:disabled { opacity: 0.65; }
+.account-panel > p { color: var(--muted); text-align: center; }
+.account-panel a { color: var(--accent); font-weight: 600; }
+
+@media (max-width: 980px) {
+  .masthead-inner { flex-wrap: wrap; gap: 12px; padding-block: 16px; }
+  .account-links { order: 0; }
+  .account-links span { max-width: min(37vw, 230px); }
+  .masthead form { flex-basis: 100%; }
+}
+
+@media (max-width: 600px) {
+  .account-links { gap: 12px; font-size: 14px; justify-content: flex-end; }
+  .account-links span { max-width: 58vw; }
+  .brand { font-size: 18px; gap: 6px; }
+  .brand img { width: 28px; height: 28px; }
+  .account-links a:last-child, .account-links button { padding: 7px 10px; }
+  .account-names { grid-template-columns: minmax(0, 1fr); }
+}

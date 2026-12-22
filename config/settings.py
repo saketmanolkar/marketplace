@@ -10,13 +10,28 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
+# Path locates project files independently of the working directory. os reads environment values.
 import os
 from pathlib import Path
 
+# Django supplies a temporary signing key for local debugging if no key was configured.
 from django.core.management.utils import get_random_secret_key
+# Load local database and Django settings without overriding existing environment values.
+from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+# Load local settings from .env so the database password stays out of the code.
+load_dotenv(BASE_DIR / '.env')
+
+
+# Keep provider selection and credentials on the server. Missing AI settings
+# must not prevent staff from creating products manually.
+AI_PROVIDER = os.getenv("AI_PROVIDER", "openai").strip().lower()
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "").strip()
+AI_TIMEOUT = os.getenv("AI_TIMEOUT", "30")
 
 
 # Quick-start development settings - unsuitable for production
@@ -27,16 +42,62 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.environ.get("DJANGO_DEBUG", "1") == "1"
 
-# Development may use an ephemeral key; set DJANGO_SECRET_KEY for a persistent key.
-SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY") or (get_random_secret_key() if DEBUG else "")
+# SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY") or (get_random_secret_key() if DEBUG else "")
+# Docker can read a persistent signing key. Local debug runs keep the temporary fallback.
+SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY")
+if not SECRET_KEY and os.environ.get("DJANGO_SECRET_KEY_FILE"):
+    SECRET_KEY = Path(os.environ["DJANGO_SECRET_KEY_FILE"]).read_text().strip()
+if not SECRET_KEY and DEBUG:
+    SECRET_KEY = get_random_secret_key()
 if not SECRET_KEY:
     raise RuntimeError("Set DJANGO_SECRET_KEY when debug is disabled.")
 
-ALLOWED_HOSTS = []
+# ALLOWED_HOSTS = []
+# Compose supplies a comma-separated list. Local development keeps Django's defaults.
+ALLOWED_HOSTS = [host.strip() for host in os.getenv("DJANGO_ALLOWED_HOSTS", "").split(",") if host.strip()]
 
 
 # Application definition
 
+# INSTALLED_APPS = [
+#     'django.contrib.admin',
+#     'django.contrib.auth',
+#     'django.contrib.contenttypes',
+#     'django.contrib.sessions',
+#     'django.contrib.messages',
+#     'django.contrib.staticfiles',
+#     'users.apps.UsersConfig',
+#     # Register the catalogue so Django can find its models and run their migrations.
+#     'catalogue.apps.CatalogueConfig',
+# ]
+# Register auctions so Django loads the model, migrations and admin page.
+# INSTALLED_APPS = [
+#     'django.contrib.admin',
+#     'django.contrib.auth',
+#     'django.contrib.contenttypes',
+#     'django.contrib.sessions',
+#     'django.contrib.messages',
+#     'django.contrib.staticfiles',
+#     'users.apps.UsersConfig',
+#     # Register the catalogue so Django can find its models and run their migrations.
+#     'catalogue.apps.CatalogueConfig',
+#     'auctions.apps.AuctionsConfig',
+# ]
+# Register orders so Django discovers its models, migrations and admin pages.
+# INSTALLED_APPS = [
+#     'django.contrib.admin',
+#     'django.contrib.auth',
+#     'django.contrib.contenttypes',
+#     'django.contrib.sessions',
+#     'django.contrib.messages',
+#     'django.contrib.staticfiles',
+#     'users.apps.UsersConfig',
+#     # Register the catalogue so Django can find its models and run their migrations.
+#     'catalogue.apps.CatalogueConfig',
+#     'auctions.apps.AuctionsConfig',
+#     'orders.apps.OrdersConfig',
+# ]
+# Include Django REST Framework for the new session-based JSON endpoints.
 INSTALLED_APPS = [
     'django.contrib.admin',
     'django.contrib.auth',
@@ -44,12 +105,49 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'users.apps.UsersConfig',
+    # Register the catalogue so Django can find its models and run their migrations.
+    'catalogue.apps.CatalogueConfig',
+    'auctions.apps.AuctionsConfig',
+    'orders.apps.OrdersConfig',
+    'rest_framework',
+    # Register the optional seller listing assistant.
+    'ai.apps.AiConfig',
 ]
 
+# Resolve authentication and user foreign keys to the marketplace's email-based account.
+AUTH_USER_MODEL = 'users.User'
+
+# Require a Django session by default. Only explicitly public views allow guests.
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': ['rest_framework.authentication.SessionAuthentication'],
+    'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.IsAuthenticated'],
+    # React sends JSON and receives JSON, including validation errors.
+    'DEFAULT_PARSER_CLASSES': ['rest_framework.parsers.JSONParser'],
+    'DEFAULT_RENDERER_CLASSES': ['rest_framework.renderers.JSONRenderer'],
+}
+
+# Store login state in PostgreSQL. JavaScript never needs the session ID.
+SESSION_ENGINE = 'django.contrib.sessions.backends.db'
+SESSION_COOKIE_HTTPONLY = True
+
+# Use same-origin requests, including through a React development proxy.
+SESSION_COOKIE_SAMESITE = 'Lax'
+CSRF_COOKIE_SAMESITE = 'Lax'
+
+# SESSION_COOKIE_SECURE = not DEBUG
+# Compose runs on loopback HTTP with debug off. Other environments keep the previous default.
+SESSION_COOKIE_SECURE = (os.getenv("DJANGO_SECURE_COOKIES") or ("0" if DEBUG else "1")) != "0"
+# CSRF_COOKIE_SECURE = not DEBUG
+# Send both cookies over the same transport while retaining CSRF validation.
+CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
+
+# Sessions must load before authentication can attach the signed-in user to a request.
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
+    'config.middleware.admin_timezone',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
@@ -79,10 +177,28 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 
+# Keep the old SQLite settings for reference only. Django no longer uses them.
+# DATABASES = {
+#     'default': {
+#         'ENGINE': 'django.db.backends.sqlite3',
+#         'NAME': BASE_DIR / 'db.sqlite3',
+#     }
+# }
+
+# Use PostgreSQL as the default database. Require all connection details
+# from the environment so Django stops if a setting is missing.
+if not os.getenv("DB_PASSWORD") and os.getenv("DB_PASSWORD_FILE"):
+    # Compose shares a generated password when a new installation has no .env.
+    os.environ["DB_PASSWORD"] = Path(os.environ["DB_PASSWORD_FILE"]).read_text().strip()
+
 DATABASES = {
     'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': os.environ['DB_NAME'],
+        'USER': os.environ['DB_USER'],
+        'PASSWORD': os.environ['DB_PASSWORD'],
+        'HOST': os.environ['DB_HOST'],
+        'PORT': os.environ['DB_PORT'],
     }
 }
 
@@ -111,6 +227,7 @@ AUTH_PASSWORD_VALIDATORS = [
 
 LANGUAGE_CODE = 'en-us'
 
+# Public APIs and the worker use UTC. Admin requests use IST via admin_timezone.
 TIME_ZONE = 'UTC'
 
 USE_I18N = True
@@ -121,12 +238,24 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
+# Django serves packaged assets such as the inventory script under this URL prefix.
 STATIC_URL = 'static/'
+
+# Gunicorn uses a collected directory in Docker. Local runserver still uses app assets.
+STATIC_ROOT = os.getenv("DJANGO_STATIC_ROOT") or None
+
+
+# Browsers use this URL prefix to request uploaded files.
+MEDIA_URL = '/media/'
+
+# Store uploads in the project's media folder, separate from static files.
+MEDIA_ROOT = BASE_DIR / 'media'
 
 
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
+# Development emails appear in the console so local testing does not send mail.
 MAILERS = {
     'default': {
         'BACKEND': 'django.core.mail.backends.console.EmailBackend',

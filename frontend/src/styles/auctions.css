@@ -1,0 +1,92 @@
+.account-links .wins-link { white-space: nowrap; }
+.reserve-status {
+  margin-bottom: 16px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #a12b22;
+}
+.reserve-status[data-met="true"] { color: #176342; }
+.auction-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: #fff1ee;
+  color: #a12b22;
+}
+.auction-result[data-result="won"] { background: #eaf8f0; color: #176342; }
+.auction-result strong { flex: 1 1 210px; }
+.auction-result a { font-weight: 600; color: inherit; text-decoration: underline; }
+.auction-result button {
+  background: #176342;
+  color: white;
+  font-weight: 600;
+  padding: 10px 18px;
+  border-radius: 8px;
+}
+.auction-result button:enabled:hover { background: #114d32; }
+.auction-result button:disabled { opacity: 0.6; }
+.auction-result [role="alert"] { width: 100%; color: #a12b22; }
+.bid-form { margin-bottom: 12px; }
+.bid-form label { display: block; margin-bottom: 7px; font-size: 15px; font-weight: 600; }
+.bid-form > div { display: flex; flex-wrap: wrap; gap: 10px; }
+.bid-form input {
+  flex: 1 1 135px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid #adb6c3;
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.bid-form button { margin: 0; }
+.bid-form button:enabled, .wins-list button {
+  background: var(--orange);
+  color: var(--ink);
+  border-color: transparent;
+}
+.bid-form button:enabled:hover, .wins-list button:enabled:hover { background: #ff915f; }
+.bid-form p { margin-top: 8px; }
+.bid-form [role="alert"], .bid-history [role="alert"] { color: #95300c; }
+.bid-form [role="status"], .win-paid { color: #176342; font-weight: 600; }
+.bid-history { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }
+.bid-history h2 { font-size: 19px; margin-bottom: 10px; }
+.bid-history ol { margin: 0; padding: 0; list-style: none; max-height: 310px; overflow-y: auto; }
+.bid-history li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  font-size: 14px;
+  padding-block: 10px;
+}
+.bid-history li + li { border-top: 1px solid var(--line); }
+.bid-history time { grid-column: 1 / -1; font-size: 13px; color: var(--muted); }
+.bid-history p { color: var(--muted); font-size: 14px; }
+.bid-history button, .wins-page [role="alert"] button, .wins-page p a {
+  color: var(--accent);
+  text-decoration: underline;
+  padding-block: 8px;
+}
+.wins-page h1, .wins-page > p { margin-bottom: var(--gap); }
+.wins-list:not(:empty) {
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: white;
+  overflow-wrap: anywhere;
+}
+.wins-list .cart-line { align-items: center; }
+.wins-list button { border-radius: 8px; padding: 11px 22px; margin-top: 10px; }
+.wins-list button:disabled { opacity: 0.6; }
+
+/* Make room for the signed-in navigation without shrinking the search field. */
+@media (min-width: 981px) and (max-width: 1150px) {
+  .account-links:has(.wins-link) > span { max-width: 100px; }
+}
+@media (max-width: 620px) {
+  .account-links:has(.wins-link) { width: 100%; gap: 9px; }
+  .account-links:has(.wins-link) > span { max-width: none; min-width: 0; flex: 1; }
+  .wins-list .line-total { flex-wrap: wrap; text-align: left; }
+}
