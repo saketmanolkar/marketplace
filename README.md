@@ -1,88 +1,146 @@
 # Music Marketplace
 
-A single-vendor shop for musical instruments. Buyers can purchase at a fixed price, bid in live auctions, or use Buy Now on eligible auctions. Store staff manage listings, stock and auction schedules. Payments are simulated and never move money.
+A single-vendor shop for musical instruments. Buyers can purchase at a fixed price, compete in a timed auction, or use Buy Now while an auction is open. The store administrator manages inventory and acts as the seller. All prices are in Indian rupees and all payments are simulated.
 
-[Quick start](#quick-start) · [Live demo](#live-demo) · [Architecture](#architecture) · [Auction rules](#auction-rules) · [API reference](#api-reference) · [Configuration](#configuration) · [Testing](#testing) · [Troubleshooting](#troubleshooting)
+[Setup](#setup) · [Live demo](#live-demo) · [Architecture](#architecture) · [Data model](#data-model) · [Bidding](#concurrent-bidding) · [AI](#ai-features) · [API](#api-reference) · [Tests](#automated-testing) · [Trade-offs](#engineering-decisions-and-trade-offs)
 
-## Quick start
+## Features
 
-Install Docker with Docker Compose and start the Docker engine. From the repository root, run
+- **Catalogue.** Search names, descriptions, tags and categories. Filter by instrument family, sort by price, newest or ending soon, and open a listing with its photo and specifications.
+- **Accounts.** Register and sign in with email and password. Buyers have a cart, order history and a separate My Wins page. Staff permissions control the seller dashboard.
+- **Seller dashboard.** Create and edit listings, upload photos, add stock, configure auction terms and reschedule eligible rounds in India Standard Time (IST). Listings with bids, winners, sales or order history are protected from deletion.
+- **Live bidding.** Follow the highest bid, minimum next bid, reserve indicator, masked bid history and server-synchronized countdown. The winner can pay from the product page or My Wins.
+- **AI assistance.** Staff can draft an editable listing from notes. Visitors can ask questions grounded in one product's published details.
+
+## Setup
+
+### 1. Prerequisites
+
+Install Git and Docker with the Compose plugin, then start the Docker engine. The first build needs internet access and free loopback ports `8080`, `8001` and `5434`. Docker supplies the application runtimes and database. No backup or pre-existing media directory is required.
+
+### 2. Clone and configure
+
+Run these commands in a terminal. The examples use a POSIX shell.
+
+```sh
+git clone --branch master https://github.com/saketmanolkar/marketplace.git
+cd marketplace
+cp .env.example .env
+```
+
+Copy [.env.example](.env.example) only on a fresh checkout. Keep an existing installation's `.env` and credentials. For a new Docker demo, leave `DB_PASSWORD` and `DJANGO_SECRET_KEY` blank to generate them, and keep `SEED_DEMO=1`. Compose overrides the local database host and port.
+
+### 3. Enable live AI for the demonstration
+
+In the root `.env`, set `OPENAI_API_KEY` privately and configure the following values. These are the provider, model and timeout used by the development backend.
+
+```dotenv
+AI_PROVIDER=openai
+OPENAI_MODEL=gpt-6-luna
+AI_TIMEOUT=15
+```
+
+The example file leaves the model blank and defaults to a 30-second timeout. Use a model available to your account that supports the Responses API and strict structured outputs. Live requests may incur charges. Leave the key blank to exercise the fallback. Never commit `.env` or display it in the recording.
+
+### 4. Build and start
+
+From the repository root, start all four services with one command.
 
 ```sh
 docker compose up -d --build
-docker compose ps
 ```
 
-Open **[Music Marketplace](http://127.0.0.1:8080/)** once all four services are running and `db` and `backend` are healthy. A fresh installation needs no local Python, Node.js, PostgreSQL, database dump, uploaded media or OpenAI key. The first build needs internet access to download images and dependencies.
+Check `docker compose ps`. Once `db` and `backend` are healthy and `frontend` and `auction-worker` are running, open **[Music Marketplace](http://127.0.0.1:8080/)**. Use this same origin for the [seller dashboard](http://127.0.0.1:8080/manage/products) and [Django Admin](http://127.0.0.1:8080/admin/).
 
-**The demo clock starts during seeding.** Retrieve the generated passwords and the three auction deadlines in a private terminal as soon as the backend is ready.
+### 5. Retrieve the demo accounts
+
+**The short auctions start about 30 seconds after seeding.** In a private terminal, read the first-run report for the administrator, both buyers and the auction schedule.
 
 ```sh
 docker compose exec backend cat /var/lib/marketplace/seed-logins.txt
 ```
 
-| Account | Email | Where to start |
-| --- | --- | --- |
-| Store administrator | `demo-admin1@example.test` | [Manage products](http://127.0.0.1:8080/manage/products) or [Django Admin](http://127.0.0.1:8080/admin/) |
-| Buyer 1 | `demo-buyer1@example.test` | [Log in](http://127.0.0.1:8080/login) in a regular browser window |
-| Buyer 2 | `demo-buyer2@example.test` | [Log in](http://127.0.0.1:8080/login) in a private window or a different browser |
+The report contains the generated logins. Keep it out of recordings and Git. If you set `SEED_ADMIN1_PASSWORD`, `SEED_BUYER1_PASSWORD` or `SEED_BUYER2_PASSWORD` before initialization, use those passwords. An existing database retains its accounts and may have no report.
 
-The report contains credentials for accounts created on the first run. Keep it out of screenshots, recordings and Git. If you supplied passwords through the environment, use those values. An existing database keeps its original accounts and might have no seed report.
+### 6. Understand seeding and persistence
 
-To stop and later resume the demo with the same data, run `docker compose stop` and `docker compose start`. Stopping containers does not pause auction deadlines. Avoid `docker compose down -v` because it deletes the project's persistent volumes.
+The [backend initializer](docker/initialize.py) checks for tables **before** running migrations. It applies migrations on startup and seeds only a fresh schema. Restarting an existing shop preserves accounts, inventory and auction history. Set `SEED_DEMO=0` before first startup for normal scheduling.
+
+The following optional commands modify the development database. A fresh Docker installation already runs the selected mode automatically.
+
+```sh
+# Normal mode tops up missing demo listings and accounts.
+docker compose exec backend python manage.py seed_marketplace
+
+# Demo mode also schedules three eligible rounds across both auction formats.
+docker compose exec backend python manage.py seed_marketplace --demo
+```
+
+The [seed command](catalogue/management/commands/seed_marketplace.py) preserves existing accounts and prints newly created logins to the invoking terminal. Demo mode may reuse imminent rounds or select substitutes. It requires three editable seeded auctions without bids or purchases. If too few remain, schedule a new listing in **Manage products**.
+
+### 7. Stop and resume
+
+```sh
+docker compose stop
+docker compose start
+```
+
+Wall-clock deadlines continue while the stack is stopped. Run `docker compose up -d` after editing `.env` so Compose applies the new settings. Keep the named volumes. Removing them would discard store data and generated credentials.
 
 ## Live demo
 
-A fresh database contains **30 products with photos** across string (8), percussion (8), keyboard (7) and wind (7) instruments. The catalogue has 18 fixed-price listings, 6 auctions and 6 auctions with Buy Now. The three short auctions open about 30 seconds after seeding. Select **Ending Soon** once bidding opens.
+A fresh [catalogue](catalogue/seed_data.py) has **30 products with photos** across string (8), percussion (8), keyboard (7) and wind (7) instruments. It contains 18 fixed-price listings, 6 auctions and 6 auctions with Buy Now. Select **Ending Soon** once bidding opens.
 
-| Instrument | Starting price | Reserve | Increment | Buy Now | Ends after seeding |
+| Instrument | Starting price | Reserve | Increment | Buy Now | Initial end after seeding |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Hindustani Concert Sitar | ₹14,000 | ₹18,000 | ₹500 | — | 5 min |
 | Fender Stratocaster Electric Guitar | ₹35,000 | ₹46,000 | ₹1,000 | ₹62,000 | 7 min |
 | Yamaha Alto Saxophone | ₹65,000 | ₹89,000 | ₹1,500 | — | 9 min |
 
-These are illustrative prices and initial deadlines. Late bids can extend the deadlines. The other seeded rounds are scheduled to start two hours after seeding.
-
-### Try a two-buyer auction
-
-1. Open the sitar in both buyer sessions. Have Buyer 1 bid **₹18,000** to meet the reserve. Check that the other window updates without a reload.
-2. Have Buyer 2 bid **₹18,500**. Check the new highest bid and masked bid history. To see anti-sniping, place a valid higher bid in the last two minutes and watch the end time move forward.
-3. Stop bidding and keep both pages open. At the deadline the worker selects the winner. Only the winner sees **Pay Now**. The other bidder sees a loss.
-4. Pay from the product page or [My Wins](http://127.0.0.1:8080/my-wins). Check the receipt in [My Orders](http://127.0.0.1:8080/orders). Auction wins bypass the cart.
-
-### Try the other purchase paths
-
-- **Fixed price.** Choose an available quantity, add it to the [cart](http://127.0.0.1:8080/cart), and confirm mock checkout. Check the order and remaining stock.
-- **Buy Now.** While the electric guitar auction is active and its current price is below ₹62,000, choose **Buy Now**. This adds one unit to the cart. Complete checkout before the auction ends or bidding reaches the Buy Now price. Successful checkout closes the round without creating a winning bid.
-- **Reserve unmet.** Leave a round without a qualifying bid. It ends unsold even if a lower bid was accepted.
-- **Inventory.** As the administrator, create a listing with one image, JSON specifications, tags and an initial quantity. Add stock to a fixed-price listing. Use **Reschedule** on an eligible auction to enter a new start and end in India Standard Time (IST, UTC+05:30). Bids lock the current schedule. Rescheduling an unsold or cancelled round creates a new round and preserves the old history. Deletion is blocked for listings with bids, winners, sales or order records.
-
-### Run another short demo
-
-On a development database, this optional command tops up missing demo data and looks for three eligible seeded rounds across both auction formats.
-
-```sh
-docker compose exec backend python manage.py seed_marketplace --demo
-```
-
-It can reuse imminent rounds or schedule other eligible ones. It cannot reset completed sales or reuse rounds with bids. If too few eligible rounds remain, use **Manage products** to schedule another auction. Restarting the application never automatically refreshes the demo.
+1. [Sign in](http://127.0.0.1:8080/login) as different buyers in a regular and a private window. Search for “sitar” and open the same product in both.
+2. Bid ₹18,000 as the first buyer. In the other window, watch the reserve indicator and highest bid update. Bid ₹18,500 as the second buyer. To observe a five-minute close, finish bidding before the last two minutes. To demonstrate an extension, submit a qualifying bid inside that window.
+3. While waiting, add a fixed-price instrument to the [cart](http://127.0.0.1:8080/cart), confirm mock checkout and open [My Orders](http://127.0.0.1:8080/orders). A separate Buy Now purchase is available on the electric guitar while eligible.
+4. At closing, compare the winner and losing bidder views. The winner can use **Pay Now** in [My Wins](http://127.0.0.1:8080/my-wins). A round with no qualifying bid ends unsold.
+5. With AI configured, ask which playing tool the sitar uses. Check the answer against “Mizrab” in its specifications. In a separate staff session, try **Generate Listing** with a few facts about an instrument. Review the draft before saving.
 
 ## Architecture
 
-| Compose service | Technology and responsibility | Host access |
-| --- | --- | --- |
-| `frontend` | React 19, TypeScript and Vite build served by Nginx. Serves browser routes, media and static assets, and proxies `/api/` and `/admin/`. | [127.0.0.1:8080](http://127.0.0.1:8080/) |
-| `backend` | Python 3.13, Django, Django REST Framework and Gunicorn. Handles sessions, validation, business logic and database writes. | [127.0.0.1:8001/api/products/](http://127.0.0.1:8001/api/products/) |
-| `auction-worker` | Uses the backend image to run `python manage.py run_auction_worker`. Checks for due transitions every second. | Internal only |
-| `db` | PostgreSQL 19. Django connects to `db:5432` on the Compose network. | `127.0.0.1:5434` |
+### Technology stack
 
-Use port **8080** for the application, including Django Admin. The browser sends same-origin requests, so cookies and CSRF checks work through Nginx. Direct navigation to a React route loads the app shell.
+- **Backend** — [Python 3.13](Dockerfile), [Django 6.1, Django REST Framework, Gunicorn and psycopg](requirements.txt), PostgreSQL 19.
+- **Frontend** — [Node.js 22](frontend/Dockerfile), [React 19, TypeScript and Vite](frontend/package.json), served by [Nginx](frontend/nginx.conf).
+- **AI and testing** — OpenAI Python SDK, Pydantic, Django's test runner and Playwright.
 
-[Compose](docker-compose.yml) waits for PostgreSQL readiness. The [backend initializer](docker/initialize.py) checks for tables before applying migrations, then runs the [seed command](catalogue/management/commands/seed_marketplace.py) only for a fresh schema. The [startup script](docker/backend-start.sh) collects static files and launches Gunicorn. The worker and frontend wait for backend health.
+### Request and storage paths
 
-Named volumes retain PostgreSQL data (`postgres_data`), the generated database password (`db_credentials`), uploaded images (`backend_media`), collected assets (`backend_static`), and the signing key and seed report (`backend_state`). Nginx mounts only media and static assets, both read-only.
+```mermaid
+flowchart TD
+    Browser["Browser · React and TypeScript"] -->|HTTP 8080| Nginx["frontend · Nginx"]
+    Nginx -->|API and admin| Gunicorn["backend · Gunicorn"]
+    Gunicorn --> Django["Django and DRF"]
+    Django --> DB[("db · PostgreSQL 19")]
+    Worker["auction-worker · Django command"] --> DB
+    DB --> Data[("PostgreSQL volume")]
+    Django --> Files[("Media and static volumes")]
+    Nginx -->|Read only| Files
+    Django --> State[("Signing key and seed report")]
+    Worker -->|Read only| State
+    Django -->|Optional| Provider["OpenAI Responses API"]
+```
 
-### Database relationships
+[Compose](docker-compose.yml) waits for PostgreSQL at `db:5432`. The [startup script](docker/backend-start.sh) prepares the signing key, initializes Django, collects static files and starts Gunicorn. The worker and Nginx wait for backend health. The worker uses the backend image with its own command. Only the API server receives AI credentials.
+
+| Storage | Purpose |
+| --- | --- |
+| `postgres_data` and `db_credentials` | PostgreSQL cluster and fallback password generated when `DB_PASSWORD` is blank |
+| `backend_media` and `backend_static` | Uploaded and seeded images, collected assets and Django Admin files, mounted read-only by Nginx |
+| `backend_state` | Persistent signing key when `DJANGO_SECRET_KEY` is blank and the private seed report |
+
+The frontend uses relative URLs. Nginx forwards cookies, host and protocol headers and serves the React shell for browser routes. Docker disables Django debug mode. Port `8001` exposes Gunicorn for direct API inspection and `5434` exposes PostgreSQL. Both bind to loopback.
+
+## Data model
+
+The diagram shows the ten application models. Django's framework tables are omitted. The AI app has no database tables.
 
 ```mermaid
 erDiagram
@@ -94,156 +152,127 @@ erDiagram
     User o|--o{ Auction : wins
     User ||--o| Cart : owns
     Cart ||--o{ CartItem : contains
-    Product ||--o{ CartItem : references
+    Product ||--o{ CartItem : "appears in"
     User ||--o{ Order : places
     Order ||--o{ OrderItem : contains
-    ProductUnit ||--o{ OrderItem : identifies
+    ProductUnit ||--o{ OrderItem : "appears in"
     Auction o|--o{ OrderItem : "relates to"
 ```
 
-- [Users](users/models.py) sign in with a unique email and password. A username is optional. Staff privileges and Django permissions control management operations. Administrators cannot bid or shop.
-- [Catalogue](catalogue/models.py) stores one listing per product and one physical instrument per unit. Five identical guitars appear as one listing with five units. Available stock excludes sold units and units reserved for auction winners. Sold-out and ended listings drop off the grid but remain accessible by direct link.
-- [Auctions](auctions/models.py) use one physical unit per listing. A unit may have multiple historical rounds and at most one ongoing round. Each accepted bid belongs to a round and a buyer.
-- [Orders](orders/models.py) store one cart per buyer on first use. A cart line holds a product and quantity. A paid order records the purchase price of each physical unit, preserving historical prices after listing edits.
-
-## Auction rules
-
-| Event | Server behavior |
+| App | Models and constraints |
 | --- | --- |
-| Opening | The worker moves `SCHEDULED` to `ACTIVE`. The server accepts bids from the start time up to, but excluding, the end time. |
-| Minimum bid | The first bid must reach the starting price. Each subsequent bid must reach the highest accepted bid plus the minimum increment. |
-| Simultaneous bids | The [bid service](auctions/services.py) locks the product, unit and auction rows inside a transaction. It rechecks eligibility, time and price after waiting. Of two identical valid bids, only one can be accepted. |
-| Anti-sniping | An accepted bid with two minutes or less remaining adds two minutes to the existing deadline. Later bids can extend it again. Rejected bids never extend it. |
-| Closing | The worker rechecks the deadline under lock. No bids or a highest bid below reserve gives `UNSOLD`. Meeting the reserve gives `AWAITING_PAYMENT` and reserves the unit for the winner. |
-| Payment | Only the winner can pay for a competitive win. Success marks the round `SOLD`. A declined mock payment leaves the reservation available for retry. |
+| [users](users/models.py) | **User** has a case-insensitive unique email, optional username and Django staff permissions. The store owns all listings. |
+| [catalogue](catalogue/models.py) | **Category** is one of four fixed families. **Product** stores listing type, price, photo, description, JSON specifications and tags. **ProductUnit** tracks one physical instrument and its sold flag. |
+| [auctions](auctions/models.py) | **Auction** holds a unit's terms, deadline, status, current price and optional winner. A conditional unique constraint permits at most one ongoing round per unit. **Bid** records the bidder, positive amount and timestamp. |
+| [orders](orders/models.py) | **Cart** belongs to one buyer. **CartItem** stores a positive quantity and is unique per cart and product. **Order** records a payment attempt and total. **OrderItem** links one unit to its purchase price, purchase type and optional auction. |
 
-The [browser polling hook](frontend/src/hooks/useAuctionPolling.ts) targets one refresh per second and waits for each request to finish. It uses server time for countdowns. The UI shows the reserve amount, whether it has been met, and auction-specific bidder aliases. The signed-in viewer's result is `WON`, `LOST` or `null`. A successful bid confirms acceptance only. The worker determines the result at closing.
+## Concurrent bidding
 
-The [checkout service](orders/services.py) rechecks cart contents, available units, prices and Buy Now eligibility under database locks. Adding an item reserves no stock. Payments default to simulated success. The application does not collect card details.
+The first bid must reach the starting price. After that, the minimum is the highest accepted bid plus the configured increment. The browser displays this value, but the [bid service](auctions/services.py) makes the decision.
+
+1. Inside `transaction.atomic()`, Django locates the listing and locks rows with `select_for_update()` in the order **Product → ProductUnit → Auction**. It verifies the relationships again while taking the locks. The auction worker uses the same order.
+2. After waiting, the service rechecks the buyer, unit, auction status and server time. It compares the latest and highest bids against the stored price and calculates the minimum from the locked state.
+3. It writes the bid, current price and any extension in the same transaction. An error rolls back all three changes.
+
+**Example.** Two buyers submit ₹18,500 when the highest bid is ₹18,000 and the increment is ₹500. The first transaction commits ₹18,500. The waiting transaction then sees a minimum of ₹19,000 and receives HTTP 409 with `below_minimum_bid` and the updated minimum. Only one ₹18,500 bid enters the history.
+
+## Auction lifecycle
+
+The [worker](auctions/management/commands/run_auction_worker.py) checks due rounds every second. The [product page](frontend/src/hooks/useAuctionPolling.ts) polls independently, using `server_time` to adjust the countdown and `end_time` to reflect extensions. It waits for each response before scheduling another request. If a round appears stuck, check `docker compose logs --tail=50 auction-worker`.
+
+| State | Behavior |
+| --- | --- |
+| `SCHEDULED` | Visible before opening. The worker activates the round at its start time. |
+| `ACTIVE` | Accepts bids until the exclusive deadline. Each accepted bid in the final two minutes adds two minutes to the existing deadline, including a bid exactly at the two-minute boundary. |
+| `AWAITING_PAYMENT` | At closing, the worker locks the listing and checks the latest deadline. If the highest bid meets the visible reserve, the unit is reserved for that bidder. Other bidders see a loss. |
+| `SOLD` | Successful winner payment or Buy Now checkout marks the unit sold. Only a competitive win has a winning bidder. |
+| `UNSOLD` | No bid met the reserve. There is no winner or payment due. |
+| `CANCELLED` | Bidding is closed. Staff can schedule a new round for an eligible unsold unit while retaining the previous round's history. |
+
+The server rejects expired bids even if the worker has not yet updated the status. Bid history uses a keyed alias per bidder and auction. Staff can reschedule eligible rounds before the first bid. The dashboard requires a future start and a later end. Both times use IST (UTC+05:30).
+
+## Inventory and checkout
+
+Five identical guitars appear as one listing with five units. Auction listings have one unit. Available stock excludes sold units and units reserved for winners. Placing an item in a cart does not reserve it.
+
+The [checkout service](orders/services.py) locks the buyer's cart and lines, then locks products, available units and relevant auction rows in a consistent order. It checks stock, prices and eligibility again. If two buyers request the last unit, the second checkout cannot allocate the sold unit after the first commits.
+
+**Buy Now** adds one unit to the cart while the auction is active and its current price is below the Buy Now price. Checkout checks the deadline again before payment. **Auction wins** use a separate winner-only payment endpoint and leave the cart untouched.
+
+Mock payment defaults to success. A paid order records each unit's purchase price, updates stock and clears purchased cart lines. A decline records a cancelled order without consuming stock. A winner can retry a declined payment. Buyers can inspect both outcomes in order history.
+
+## AI features
+
+Both features use the [provider interface](ai/providers/base.py) and [OpenAI Responses adapter](ai/providers/openai.py). The configured model is `gpt-6-luna`. `OPENAI_MODEL` selects another compatible model without a code change. `AI_PROVIDER` selects the adapter. OpenAI is the only adapter shipped.
+
+- **Seller Listing Assistant.** The administrator submits notes. The model proposes a title, description, category, specifications and tags. The [prompt](ai/prompts.py) asks it to leave unsupported details empty. The seller can revise the draft before saving. The assistant cannot set prices, stock or auction terms.
+- **Product Q&A.** The [service](ai/services.py) loads the selected product's name, category, description, filtered specifications and tags. It sends these facts and the question separately from trusted instructions. The model is asked to acknowledge missing information. The AI app stores no conversation history.
+
+The adapter requests strict JSON Schema output. [Pydantic validation](ai/serializers.py) checks field types, categories, duplicate specification keys, tags and answer length. Sellers still need to verify the facts. Both endpoints have a five-requests-per-minute throttle. Timeouts, refusals, unavailable providers and malformed responses return controlled errors. The client leaves manual editing and shopping available. The SDK does not automatically retry.
 
 ## API reference
 
-Use the same origin as the frontend. Keep trailing slashes on API paths. IDs in examples are illustrative. Use `product.id` for a listing, `product.auction.id` for bidding or payment, and the cart item's own ID to edit its quantity.
+<details>
+<summary>Session flow, endpoints and request examples</summary>
 
-### Sessions
+Use the frontend origin. Get `/api/auth/csrf/` first, retain the cookies and send the returned `csrf_token` as `X-CSRFToken` on POST, PATCH and DELETE. Refresh it after login because Django rotates the token. The [session client](frontend/src/api/auth.ts) handles this in React.
 
-1. Call `GET /api/auth/csrf/`. Retain the cookie and send the returned `csrf_token` as `X-CSRFToken` on every POST, PATCH and DELETE, including login.
-2. Send JSON to `POST /api/auth/login/` with `email` and `password`. Keep the session cookie and fetch a new CSRF token after login because Django rotates it.
-3. Read the current account with `GET /api/auth/me/`. End the session with `POST /api/auth/logout/`.
-4. To create a buyer, use `POST /api/auth/register/` with `first_name`, `last_name`, `email`, `password`, `confirm_password` and optional `username`. Registration and login are separate operations.
+| Access | Methods and paths |
+| --- | --- |
+| Accounts | GET `/api/auth/csrf/` and `/api/auth/me/`. POST `/api/auth/register/`, `/api/auth/login/` and `/api/auth/logout/`. |
+| Catalogue | GET `/api/categories/`, `/api/products/` and `/api/products/{id}/`. |
+| Auctions | GET `/api/auctions/{id}/` and `/api/auctions/{id}/bids/`. Buyers POST to the same bids path with `{"amount":"18500.00"}`. |
+| Buyer cart | GET or DELETE `/api/cart/`. POST `/api/cart/items/` with `{"product_id":1,"quantity":2}`. PATCH or DELETE `/api/cart/items/{id}/` using the line ID. |
+| Buyer orders | POST `/api/checkout/` with `{}` or `expected_updated_at` from the cart. GET `/api/orders/` and `/api/orders/{id}/`. |
+| Winner | GET `/api/auctions/my-wins/`. POST `{}` to `/api/auctions/{id}/pay/`. |
+| Staff | GET or POST `/api/admin/products/`. PATCH or DELETE `/api/admin/products/{id}/`. POST `/api/admin/products/{id}/stock/` or `/api/admin/products/{id}/reschedule/`. |
+| AI | Staff POST `product_information` to `/api/ai/generate-listing/`. Visitors POST `question` to `/api/ai/products/{id}/ask/`. |
 
-The [frontend session client](frontend/src/api/auth.ts) handles cookies and tokens. Monetary values use INR decimal strings. Timestamps use ISO 8601. Admin scheduling and auction displays use IST.
-
-### Public catalogue and auctions
+Use JSON for ordinary requests and multipart forms for image uploads. Auction actions use the nested auction ID from the product response. Money uses decimal strings and timestamps use ISO 8601. Catalogue filters include `search`, `category`, `page`, `page_size` and `sort` (`newest`, `price`, `-price` or `ending_soon`).
 
 ```sh
-curl 'http://127.0.0.1:8080/api/categories/'
-curl 'http://127.0.0.1:8080/api/products/?search=guitar&sort=price&page=1&page_size=12'
-curl 'http://127.0.0.1:8080/api/products/?sort=ending_soon'
+curl 'http://127.0.0.1:8080/api/products/?search=guitar&sort=price&page=1'
 ```
 
-| GET endpoint | Response |
+</details>
+
+## Engineering decisions and trade-offs
+
+| Choice | Benefit and cost |
 | --- | --- |
-| `/api/categories/` | The four category IDs and display names |
-| `/api/products/` | Visible listings with image, price, stock and auction summary |
-| `/api/products/{id}/` | Full listing with description, JSON specifications, tags, update timestamp and auction terms |
-| `/api/auctions/{id}/` | Server time, deadlines, prices, reserve status, bid count, minimum next bid, eligibility flags and viewer result |
-| `/api/auctions/{id}/bids/` | Accepted bids, newest first, with masked bidder aliases |
+| Django and Django REST Framework | Shared models, migrations, permissions, serializers and admin speed up delivery. Business rules spanning several models still need explicit transaction boundaries. |
+| PostgreSQL | Row locks and conditional unique constraints enforce auction and stock rules. Bids for a popular listing serialize and may queue. |
+| React and TypeScript | Typed components share catalogue, cart and auction data. The client must still handle stale responses and server rejections. |
+| One-second polling | Plain HTTP targets the two-second update goal without WebSocket connection management. More viewers mean more reads, and a slow network can exceed the target. |
+| Django management-command worker | A single process can handle the scheduled transitions without Celery or Redis. It needs monitoring, and outages delay visible state changes. |
+| Individual product units | Each sale identifies a physical instrument. Large inventories require more rows and more work to count availability. |
+| Session authentication | Same-origin cookies work with Django's login and permissions. Writes require CSRF handling and sessions need a stable signing key. |
+| Mock payments | Deterministic success and failure make checkout testable. A real gateway would require asynchronous confirmation and reconciliation outside database locks. |
+| Docker Compose | One command starts the database, web services and worker. Local volumes simplify restarts but require separate backups. |
 
-Search matches names, descriptions, tags and category names. Pass `category` as an ID. Supported sorts are `newest` (default), `price`, `-price` and `ending_soon`. Price sorting uses the current auction price for auction listings. Paginated responses contain `count`, `next`, `previous` and `results`. Products default to 12 per page and histories to 20. Use `page` and `page_size` up to 50 records per page.
+## Automated testing
 
-Before the first bid, `current_bid` is `null` and `current_price` is the starting price. Check `can_bid` and `can_buy_now` before offering either action. An expired round may still show `ACTIVE` briefly while the worker processes it.
+The last regression run included targeted reruns after correcting a product response expectation and a browser image fixture.
 
-### Buyer operations
+| Suite | Passed | Failed | Skipped |
+| --- | ---: | ---: | ---: |
+| Django on isolated PostgreSQL | 330 | 0 | 0 |
+| Playwright in Chrome | 25 | 0 | 0 |
+| **Total** | **355** | **0** | **0** |
 
-| Method and endpoint | Request or result |
-| --- | --- |
-| GET / DELETE `/api/cart/` | Read or clear the signed-in buyer's cart |
-| POST `/api/cart/items/` | `{"product_id":1,"quantity":2}` adds to the existing quantity |
-| PATCH / DELETE `/api/cart/items/{id}/` | `{"quantity":1}` replaces the quantity. DELETE removes the line. |
-| POST `/api/checkout/` | Send `{}` or supply `expected_updated_at` using the cart's exact `updated_at` value to detect intervening edits |
-| GET `/api/orders/` and `/api/orders/{id}/` | Buyer order history and individual receipts |
-| POST `/api/auctions/{id}/bids/` | `{"amount":"18500.00"}` returns the accepted bid and updated auction snapshot |
-| GET `/api/auctions/my-wins/` | Competitive wins, winning prices, payment flags and associated order IDs |
-| POST `/api/auctions/{id}/pay/` | Send `{}` to pay for a reserved win and create an order |
+TypeScript, a clean Docker rebuild and isolated fresh-install verification passed. The fresh install checked migrations, seed counts, all 30 images, session login, CSRF, demo timing and restart behavior. The final regression checked AI fallback and excluded live OpenAI responses to avoid charges.
 
-Send positive integer quantities. Use a decimal string with up to two fractional digits for bids. The API rejects fractional JSON numbers. The server derives the buyer from the session and the purchase price from the database.
+### Run the suites locally
 
-For shopping and bidding, handle `400` for invalid inputs, `402` for a declined mock payment, `403` for access or CSRF failures, `404` for missing or inaccessible records, and `409` for state conflicts. On a conflict, refresh before retrying. For example, a competing bid may produce
-
-```json
-{
-  "code": "below_minimum_bid",
-  "detail": "The bid is below the current minimum.",
-  "minimum_next_bid": "18500.00"
-}
-```
-
-### Staff and AI operations
-
-| Method and endpoint | Purpose |
-| --- | --- |
-| GET / POST `/api/admin/products/` | Read inventory and permissions or create a listing |
-| PATCH / DELETE `/api/admin/products/{id}/` | Edit a listing or delete it if history permits |
-| POST `/api/admin/products/{id}/stock/` | Append `quantity` units to a fixed-price listing |
-| POST `/api/admin/products/{id}/reschedule/` | Supply `auction_id`, `start_time` and `end_time` to schedule a future round |
-| POST `/api/ai/generate-listing/` | Staff submit `product_information` to generate editable suggestions |
-| POST `/api/ai/products/{id}/ask/` | Any visitor can submit a `question` of up to 500 characters about the product |
-
-Use `multipart/form-data` for image uploads. Send `name`, `category` (ID), `description`, `specifications` (JSON object), `tags` (JSON array), `image`, `initial_quantity` and `listing_type`. A `FIXED_PRICE` listing uses `price`. Both `AUCTION` and `AUCTION_BUY_NOW` require one unit, `starting_price`, `reserve_price`, `minimum_increment`, `start_time` and `end_time`. For the hybrid type, `price` is the Buy Now amount.
-
-## Configuration
-
-[.env.example](.env.example) lists the available settings. For overrides, copy it to `.env` in the repository root if that file does not already exist. Keep local secrets out of version control.
-
-| Variable | Behavior |
-| --- | --- |
-| `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Compose defaults to `marketplace_db` and `marketplace_user`. Leaving the password blank on a new cluster generates a persistent password. Keep the original credentials when reusing a database. |
-| `DB_HOST`, `DB_PORT` | Local Django connection. Compose overrides these with `db` and `5432`. |
-| `DJANGO_SECRET_KEY`, `DJANGO_DEBUG` | Docker generates a persistent signing key when blank and forces debug off. Local development defaults to debug on. |
-| `DJANGO_ALLOWED_HOSTS`, `DJANGO_SECURE_COOKIES` | Defaults support loopback HTTP. Secure cookies require HTTPS. |
-| `SEED_DEMO` | Defaults to `1`. Set to `0` before first startup for regular scheduling. |
-| `SEED_ADMIN1_PASSWORD`, `SEED_BUYER1_PASSWORD`, `SEED_BUYER2_PASSWORD` | Optional initial passwords. Blank values generate individual passwords. Changing them later leaves existing accounts unchanged. |
-
-### Optional AI assistance
-
-The [provider selector](ai/services.py) reads `AI_PROVIDER`. The included adapter is `openai`. For live requests set `OPENAI_API_KEY` and `OPENAI_MODEL` to your own key and a model supporting structured outputs. `AI_TIMEOUT` defaults to 30 seconds. Apply changed settings with `docker compose up -d`. Live calls may incur charges.
-
-Staff review the generated title, description, category, specifications and tags before saving. Product Q&A sends the question and selected descriptive product fields to the provider. With missing credentials or an unsupported provider, both endpoints return `503` with a user-facing message. Manual listing entry and shopping remain available.
-
-## Local development
-
-This alternative uses Python 3.13, PostgreSQL 19, Node.js 22 and npm. Create a dedicated development database and role. Configure the root `.env` with their credentials and the actual host and port. The example uses `localhost:5433`. Use a stable `DJANGO_SECRET_KEY` to keep sessions valid across local restarts.
-
-From the repository root, install the dependencies and initialize the development database. The following shell commands assume macOS or Linux.
+The runtime image excludes Django tests. Use the source checkout with Python 3.13, PostgreSQL, Node.js 22, npm and Google Chrome. In `.env`, configure `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD` for a **dedicated local development database**. The example uses `localhost:5433`. The role needs permission to create Django's temporary test database. Leave the AI key blank for offline checks.
 
 ```sh
 python3.13 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python manage.py migrate
-.venv/bin/python manage.py seed_marketplace --demo
-(cd frontend && npm ci)
-```
-
-Save the newly generated credentials printed by the local seed command. Run each process in its own terminal from the repository root.
-
-| Process | Command |
-| --- | --- |
-| Django | `.venv/bin/python manage.py runserver 127.0.0.1:8000` |
-| Worker | `.venv/bin/python manage.py run_auction_worker` |
-| Vite | `cd frontend && npm run dev` |
-
-Open [127.0.0.1:5173](http://127.0.0.1:5173/). Vite proxies `/api/` and `/media/` to Django. Local Django Admin is at [127.0.0.1:8000/admin/](http://127.0.0.1:8000/admin/).
-
-## Testing
-
-Run the Django suite from the source checkout. The runtime image excludes test files. Use a dedicated PostgreSQL development role that can create a temporary test database. Django creates and removes `test_<DB_NAME>`. Keep the OpenAI key blank for offline checks.
-
-```sh
 .venv/bin/python manage.py test
 ```
 
-To run just the required bidding scenarios, use
+Run the four required auction scenarios separately with
 
 ```sh
 .venv/bin/python manage.py test \
@@ -253,9 +282,23 @@ To run just the required bidding scenarios, use
   auctions.test_lifecycle.AntiSnipingTests
 ```
 
-The concurrency tests use separate PostgreSQL connections. Checkout tests cover the last available unit, competing submissions, Buy Now versus bidding, and mock declines.
+The [Playwright configuration](frontend/playwright.config.cts) targets Vite at `http://127.0.0.1:5173`. The verified Docker run used a temporary base URL for isolated Nginx. For the checked-in configuration, initialize a fresh development database and install the frontend dependencies.
 
-The [Playwright configuration](frontend/playwright.config.cts) uses installed Google Chrome and `http://127.0.0.1:5173`. Start the local processes above and keep at least one listing visible for the live catalogue checks. Run from a separate terminal.
+```sh
+.venv/bin/python manage.py migrate
+.venv/bin/python manage.py seed_marketplace --demo
+(cd frontend && npm ci)
+```
+
+Start each process in a separate terminal from the repository root. Keep at least one product visible for the live catalogue tests.
+
+| Process | Command |
+| --- | --- |
+| Django | `.venv/bin/python manage.py runserver 127.0.0.1:8000` |
+| Worker | `.venv/bin/python manage.py run_auction_worker` |
+| Vite | `cd frontend && npm run dev` |
+
+Run the frontend checks from another terminal.
 
 ```sh
 cd frontend
@@ -264,20 +307,18 @@ npm test
 npm run build
 ```
 
-**Submission verification.** The regression run used isolated PostgreSQL and the rebuilt Nginx application with a temporary Playwright base URL. Across the full runs and two targeted reruns, all 330 Django tests and 25 Playwright tests passed with zero skips. TypeScript and the clean Docker build passed. AI fallback was checked without live provider calls.
+## Known limitations
 
-## Troubleshooting
+- The demo uses loopback HTTP and simulated payments. Shipping and production deployment are outside its scope.
+- Unpaid wins reserve inventory until payment. There is no automated expiry or reassignment. Bidding is manual.
+- Live AI needs internet access, credentials and an accessible model. A different provider requires implementing and registering an adapter. Grounding reduces the risk of unsupported answers but cannot eliminate it.
 
-| Symptom | What to check |
-| --- | --- |
-| Django shows a 404 at `/` | Open the frontend on port 8080 for Docker or 5173 for local development. Django serves the API and admin. |
-| Startup fails | Check `docker compose ps` and `docker compose logs --tail=80 db backend`. Confirm ports 8080, 8001 and 5434 are free and credentials match the existing database. |
-| The catalogue shows fewer than 30 products | Ended auctions and unavailable units leave the public grid. Check **Manage products** for the full inventory. |
-| Bidding is unavailable or an auction appears stuck | Check the bidding window, buyer session and `docker compose logs --tail=50 auction-worker`. Confirm the worker is running. |
-| A write returns 403 | Use one hostname consistently, keep cookies enabled and renew the CSRF token after login. Check account permissions. |
+## What I would build with one more week
 
-The submission is configured for local evaluation over loopback HTTP. Payments are simulated, auction updates use polling, and live AI requires separate credentials.
+1. **Protect inventory after unpaid wins.** Add an explicit payment deadline and a worker transition that releases the unit. Test payment and expiry racing for the same unit.
+2. **Measure auction behavior under load.** Track lock wait time, worker lag and bid-to-screen latency with simultaneous viewers. Use the results to decide whether server-sent events would justify replacing polling.
+3. **Improve AI reliability.** Add provider contract tests and a small evaluation set covering missing specifications, unsupported claims and malformed output. Verify a second adapter against the same cases.
 
 ## Image credits
 
-The demo uses bundled WebP photos. See [instrument image credits and licenses](catalogue/seed_images/CREDITS.md) for the original sources, authors and license terms.
+The seeded instruments use representative photos and illustrative prices. See [image sources, authors and licenses](catalogue/seed_images/CREDITS.md).
