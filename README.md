@@ -14,13 +14,11 @@ A single-vendor shop for musical instruments. Buyers can purchase at a fixed pri
 
 ## Setup
 
-### 1. Prerequisites
+**You need Git, Docker Desktop and an internet connection for the first build.** Start Docker Desktop and wait for the engine to run. On Linux, Docker Engine with the Compose plugin also works. Docker supplies Python, Node.js and PostgreSQL.
 
-Install Git and Docker with the Compose plugin, then start the Docker engine. The first build needs internet access and free loopback ports `8080`, `8001` and `5434`. Docker supplies the application runtimes and database. No backup or pre-existing media directory is required.
+### 1. Download the project
 
-### 2. Clone and configure
-
-Run these commands in a terminal. The examples use a POSIX shell.
+For a fresh installation, open Terminal (macOS or Linux) or PowerShell (Windows) and run these commands in order. If you already have the project and a `.env` file, open the project folder in your terminal and skip this block.
 
 ```sh
 git clone --branch master https://github.com/saketmanolkar/marketplace.git
@@ -28,11 +26,14 @@ cd marketplace
 cp .env.example .env
 ```
 
-Copy [.env.example](.env.example) only on a fresh checkout. Keep an existing installation's `.env` and credentials. For a new Docker demo, leave `DB_PASSWORD` and `DJANGO_SECRET_KEY` blank to generate them, and keep `SEED_DEMO=1`. Compose overrides the local database host and port.
+Stay in the `marketplace` folder for the remaining commands.
 
-### 3. Enable live AI for the demonstration
+**The default settings are ready to use.** You can browse, bid and check out without an OpenAI key. To try both AI features during the timed demo, expand the instructions below before starting the app.
 
-In the root `.env`, set `OPENAI_API_KEY` privately and configure the following values. These are the provider, model and timeout used by the development backend.
+<details>
+<summary>Optional — Enable the AI listing assistant and product Q&A</summary>
+
+Open `.env` in a text editor. Find `OPENAI_API_KEY=` and paste your own key after the equals sign. Update the following lines to match the development setup, then save the file.
 
 ```dotenv
 AI_PROVIDER=openai
@@ -40,52 +41,82 @@ OPENAI_MODEL=gpt-6-luna
 AI_TIMEOUT=15
 ```
 
-The example file leaves the model blank and defaults to a 30-second timeout. Use a model available to your account that supports the Responses API and strict structured outputs. Live requests may incur charges. Leave the key blank to exercise the fallback. Never commit `.env` or display it in the recording.
+If your account lacks access to this model, use another model that supports the Responses API and strict structured outputs. Live requests may incur charges. Keep `.env` out of Git and screen recordings.
 
-### 4. Build and start
+If the app is already running, apply the changes with `docker compose up -d`.
 
-From the repository root, start all four services with one command.
+</details>
+
+### 2. Start the marketplace
 
 ```sh
 docker compose up -d --build
+docker compose ps
 ```
 
-Check `docker compose ps`. Once `db` and `backend` are healthy and `frontend` and `auction-worker` are running, open **[Music Marketplace](http://127.0.0.1:8080/)**. Use this same origin for the [seller dashboard](http://127.0.0.1:8080/manage/products) and [Django Admin](http://127.0.0.1:8080/admin/).
+The first build may take a few minutes. **You're ready when** `db` and `backend` show `healthy` and both `frontend` and `auction-worker` are running. If a service is still starting, wait a few seconds and run `docker compose ps` again.
 
-### 5. Retrieve the demo accounts
+Docker automatically prepares the database and loads 30 products with photos, one administrator and two buyers on the first run. The three demo auctions end **5, 7 and 9 minutes after the data loads**, so go straight to sign-in to try live bidding.
 
-**The short auctions start about 30 seconds after seeding.** In a private terminal, read the first-run report for the administrator, both buyers and the auction schedule.
+### 3. Get the logins and open the site
+
+Run this in the same terminal to see the three email addresses, generated passwords and auction times. Keep the output private.
 
 ```sh
 docker compose exec backend cat /var/lib/marketplace/seed-logins.txt
 ```
 
-The report contains the generated logins. Keep it out of recordings and Git. If you set `SEED_ADMIN1_PASSWORD`, `SEED_BUYER1_PASSWORD` or `SEED_BUYER2_PASSWORD` before initialization, use those passwords. An existing database retains its accounts and may have no report.
+Open **[Music Marketplace](http://127.0.0.1:8080/)**. You should see the instrument catalogue.
 
-### 6. Understand seeding and persistence
+| To try | Where to go |
+| --- | --- |
+| Shopping and bidding | [Log in](http://127.0.0.1:8080/login) with the first buyer's email and password. |
+| Two people bidding | Open the [login page](http://127.0.0.1:8080/login) in a private window and sign in as the second buyer. |
+| Managing products | Sign in as the administrator and open [Manage products](http://127.0.0.1:8080/manage/products) or [Django Admin](http://127.0.0.1:8080/admin/). |
 
-The [backend initializer](docker/initialize.py) checks for tables **before** running migrations. It applies migrations on startup and seeds only a fresh schema. Restarting an existing shop preserves accounts, inventory and auction history. Set `SEED_DEMO=0` before first startup for normal scheduling.
+**[Continue to the live demo](#live-demo)** for a step-by-step auction and checkout walkthrough.
 
-The following optional commands modify the development database. A fresh Docker installation already runs the selected mode automatically.
+<details>
+<summary>Stop the app and come back later</summary>
+
+Run `docker compose stop` when you're finished. To return, start Docker, open a terminal in the `marketplace` folder and run `docker compose start`. Reopen [the marketplace](http://127.0.0.1:8080/).
+
+Your accounts, products, photos and orders persist in Docker volumes. Auction deadlines continue while the app is stopped. Restarting does not create a new set of auctions.
+
+</details>
+
+<details>
+<summary>Run another timed demo or load sample data manually</summary>
+
+**Skip this on the first run.** The [startup script](docker/initialize.py) applies database migrations automatically. It loads sample data only when it finds a fresh database. To use normal auction times from the beginning, set `SEED_DEMO=0` in `.env` before the first startup.
+
+To schedule another short demo, run
 
 ```sh
-# Normal mode tops up missing demo listings and accounts.
-docker compose exec backend python manage.py seed_marketplace
-
-# Demo mode also schedules three eligible rounds across both auction formats.
 docker compose exec backend python manage.py seed_marketplace --demo
 ```
 
-The [seed command](catalogue/management/commands/seed_marketplace.py) preserves existing accounts and prints newly created logins to the invoking terminal. Demo mode may reuse imminent rounds or select substitutes. It requires three editable seeded auctions without bids or purchases. If too few remain, schedule a new listing in **Manage products**.
+This needs three eligible sample auctions across both formats. It can reuse imminent rounds or select other listings. If too few remain without bids or purchases, use **Manage products** to schedule a new auction.
 
-### 7. Stop and resume
+To fill gaps in the sample catalogue and accounts without requesting short auctions, run
 
 ```sh
-docker compose stop
-docker compose start
+docker compose exec backend python manage.py seed_marketplace
 ```
 
-Wall-clock deadlines continue while the stack is stopped. Run `docker compose up -d` after editing `.env` so Compose applies the new settings. Keep the named volumes. Removing them would discard store data and generated credentials.
+Both commands change the development database. The [seed command](catalogue/management/commands/seed_marketplace.py) keeps existing accounts and prints any newly created logins in the terminal.
+
+</details>
+
+<details>
+<summary>Having trouble starting or signing in?</summary>
+
+- **Docker cannot connect.** Check that Docker is running. Try `docker compose ps` again from the folder containing `docker-compose.yml`.
+- **Port already in use.** The app needs ports `8080`, `8001` and `5434` available on your computer.
+- **The page won't load.** Use [http://127.0.0.1:8080/](http://127.0.0.1:8080/). If the backend is unhealthy, inspect `docker compose logs --tail=50 db backend`.
+- **The login report is missing or says “password from environment”.** An existing database keeps its original logins and may have no report. If you configured `SEED_ADMIN1_PASSWORD`, `SEED_BUYER1_PASSWORD` or `SEED_BUYER2_PASSWORD` before the first run, use those passwords.
+
+</details>
 
 ## Live demo
 
